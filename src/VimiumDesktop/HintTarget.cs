@@ -4,7 +4,7 @@ using VimiumDesktop.Core;
 namespace VimiumDesktop;
 
 internal sealed record HintTarget(
-    AutomationElement Element,
+    AutomationElement? Element,
     IntPtr WindowHandle,
     PixelRect Bounds,
     int ClickX,

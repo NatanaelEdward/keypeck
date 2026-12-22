@@ -10,6 +10,12 @@ internal sealed class ActionExecutor
 
     private static void Execute(HintTarget target, bool isForeground)
     {
+        if (target.ControlTypeName == "DesktopIcon")
+        {
+            NativeMethods.DoubleClick(target.ClickX, target.ClickY);
+            return;
+        }
+
         if (!isForeground)
         {
             NativeMethods.LeftClick(target.ClickX, target.ClickY);
@@ -22,16 +28,19 @@ internal sealed class ActionExecutor
             return;
         }
 
-        try
+        if (target.Element != null)
         {
-            if (TryPatternAction(target.Element))
+            try
             {
-                return;
+                if (TryPatternAction(target.Element))
+                {
+                    return;
+                }
             }
-        }
-        catch
-        {
-            // Stale or unsupported pattern; fall back to a real click at the saved point.
+            catch
+            {
+                // Stale or unsupported pattern; fall back to a real click at the saved point.
+            }
         }
 
         NativeMethods.LeftClick(target.ClickX, target.ClickY);

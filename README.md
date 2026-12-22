@@ -4,6 +4,8 @@ Vimium-style hint clicking for the whole Windows desktop.
 
 Press **Shift+F** (or **Alt+;**), labels appear on clickable things across visible windows, type a label, and it clicks. When Windows accessibility cannot see something, press **;** for a grid and click any pixel.
 
+Desktop shortcuts and icons are included; activating one opens it with a double-click.
+
 ## Requirements
 
 - Windows 11
@@ -72,6 +74,7 @@ V1 focuses on the Shift+F hint-to-click flow plus the grid fallback. It does **n
 Known limits:
 
 - **Accessibility coverage varies.** Standard Win32/WPF/WinUI apps, Chrome/Edge 138+, and many Electron apps expose controls. Canvas/games, custom-drawn apps, and apps that do not implement accessibility may expose few or no controls — use grid mode.
+- **Desktop icons depend on Explorer.** They are read from the desktop list view and skipped if `explorer` is added to the skip list (which also skips the taskbar).
 - **Elevated windows are not covered.** Apps running as administrator, UAC prompts, the lock screen, and secure desktop cannot be reached by a normal-integrity process.
 - **Exclusive fullscreen games** block topmost overlays; borderless windowed mode works better.
 - **Shift+F typing guard is heuristic.** Standard text fields, Chrome's address bar, and legacy edit controls pass through. Spreadsheet cells, terminals, custom editors, or apps that do not expose focus correctly may still misfire. Escape hatches: per-app skip list, turning off Shift+F and using `Alt+;`, or tray Pause.

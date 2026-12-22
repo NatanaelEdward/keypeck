@@ -50,12 +50,13 @@ internal sealed class UiaScanner
         var settings = _getSettings();
         var virtualScreen = Monitors.GetVirtualScreen();
         var windows = EnumerateWindows(foregroundHwnd, settings, virtualScreen);
-        var targets = new List<HintTarget>();
+        var regularTargets = new List<HintTarget>();
+        var taskbarTargets = new List<HintTarget>();
 
         foreach (var window in windows)
         {
             ct.ThrowIfCancellationRequested();
-            if (targets.Count >= MaxTargets)
+            if (regularTargets.Count + taskbarTargets.Count >= MaxTargets)
             {
                 break;
             }
@@ -88,7 +89,7 @@ internal sealed class UiaScanner
                     ct.ThrowIfCancellationRequested();
                 }
 
-                if (targets.Count >= MaxTargets)
+                if (regularTargets.Count + taskbarTargets.Count >= MaxTargets)
                 {
                     break;
                 }
@@ -130,7 +131,7 @@ internal sealed class UiaScanner
                         new NativeMethods.POINT { X = clickPoint.Value.X, Y = clickPoint.Value.Y },
                         NativeMethods.MONITOR_DEFAULTTONEAREST);
 
-                    targets.Add(new HintTarget(
+                    var target = new HintTarget(
                         element,
                         window.Handle,
                         bounds,
@@ -139,7 +140,15 @@ internal sealed class UiaScanner
                         monitorHandle,
                         window.IsForeground,
                         controlType,
-                        name));
+                        name);
+                    if (window.ClassName == "Shell_TrayWnd")
+                    {
+                        taskbarTargets.Add(target);
+                    }
+                    else
+                    {
+                        regularTargets.Add(target);
+                    }
                 }
                 catch
                 {
@@ -148,6 +157,25 @@ internal sealed class UiaScanner
             }
         }
 
+        var remaining = MaxTargets - regularTargets.Count - taskbarTargets.Count;
+        var desktopTargets = remaining > 0
+            ? DesktopIconScanner.Scan(foregroundHwnd, settings, virtualScreen, remaining, ct)
+            : new List<HintTarget>();
+        var desktopIsForeground = desktopTargets.Count > 0 && desktopTargets[0].IsForeground;
+
+        var targets = new List<HintTarget>(regularTargets.Count + taskbarTargets.Count + desktopTargets.Count);
+        if (desktopIsForeground)
+        {
+            targets.AddRange(desktopTargets);
+        }
+
+        targets.AddRange(regularTargets);
+        if (!desktopIsForeground)
+        {
+            targets.AddRange(desktopTargets);
+        }
+
+        targets.AddRange(taskbarTargets);
         return targets;
     }
 
@@ -216,7 +244,7 @@ internal sealed class UiaScanner
         return windows;
     }
 
-    private static (int X, int Y)? FindVisibleClickPoint(IntPtr targetHwnd, PixelRect rect, PixelRect virtualScreen)
+    internal static (int X, int Y)? FindVisibleClickPoint(IntPtr targetHwnd, PixelRect rect, PixelRect virtualScreen)
     {
         var points = new[]
         {
