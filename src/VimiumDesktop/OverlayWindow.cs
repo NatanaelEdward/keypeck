@@ -130,6 +130,7 @@ internal sealed class OverlayWindow : Window
         if (_shown)
         {
             Hide();
+            _shown = false;
         }
     }
 

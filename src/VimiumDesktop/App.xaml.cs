@@ -11,6 +11,10 @@ public partial class App : Application
     private AppSettings _settings = new();
     private TrayIcon? _tray;
     private SettingsWindow? _settingsWindow;
+    private KeyboardHook? _hook;
+    private HintController? _controller;
+    private OverlayManager? _overlays;
+    private MouseHook? _mouseHook;
     private bool _paused;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -32,9 +36,30 @@ public partial class App : Application
         _settingsStore = new SettingsStore(SettingsStore.GetDefaultPath());
         _settings = _settingsStore.Load();
 
+        var typingGuard = new TypingGuard(() => _settings);
+        var scanner = new UiaScanner(() => _settings);
+        var executor = new ActionExecutor();
+        _overlays = new OverlayManager();
+        _mouseHook = new MouseHook();
+        _controller = new HintController(Dispatcher, () => _settings, scanner, executor, _overlays, _mouseHook);
+
+        _hook = new KeyboardHook
+        {
+            IsPaused = () => _controller?.IsPaused ?? true,
+            IsOverlayActive = () => _controller?.IsActive ?? false,
+            ShouldPassShiftF = typingGuard.ShouldPassShiftF,
+            ShiftFEnabled = () => _settings.UseShiftF,
+            AltSemicolonEnabled = () => _settings.UseAltSemicolon,
+        };
+        _hook.ShiftFTriggered += () => _controller?.RequestHintMode();
+        _hook.AltSemicolonTriggered += () => _controller?.RequestHintMode();
+        _hook.PauseHotkeyTriggered += () => Dispatcher.BeginInvoke(TogglePause);
+        _hook.OverlayKeyDown += vk => _controller?.HandleHookKey(vk);
+        _hook.Start();
+
         _tray = new TrayIcon();
         _tray.SetSkipBrowsers(_settings.SkipBrowsers);
-        _tray.PauseToggled += OnPauseToggled;
+        _tray.PauseToggled += TogglePause;
         _tray.SkipBrowsersToggled += OnSkipBrowsersToggled;
         _tray.SettingsRequested += OpenSettings;
         _tray.HelpRequested += ShowHelp;
@@ -44,6 +69,14 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         _settingsWindow?.Close();
+        _hook?.Dispose();
+        _hook = null;
+        _controller?.Dispose();
+        _controller = null;
+        _overlays?.Dispose();
+        _overlays = null;
+        _mouseHook?.Dispose();
+        _mouseHook = null;
         _tray?.Dispose();
         _tray = null;
         _mutex?.Dispose();
@@ -51,9 +84,15 @@ public partial class App : Application
         base.OnExit(e);
     }
 
-    private void OnPauseToggled()
+    private void TogglePause()
     {
-        _paused = !_paused;
+        if (_controller == null)
+        {
+            return;
+        }
+
+        _controller.TogglePause();
+        _paused = _controller.IsPaused;
         _tray?.SetPaused(_paused);
     }
 

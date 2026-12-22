@@ -98,6 +98,7 @@ internal sealed class KeyboardHook : IDisposable
             Marshal.GetFunctionPointerForDelegate(_proc),
             NativeMethods.GetModuleHandleW(null),
             0);
+        DebugLog.Write($"KeyboardHook installed handle={_hook} error={Marshal.GetLastWin32Error()}");
         _ready.Set();
 
         while (NativeMethods.GetMessageW(out var message, IntPtr.Zero, 0, 0) > 0)
@@ -134,11 +135,6 @@ internal sealed class KeyboardHook : IDisposable
         try
         {
             var info = Marshal.PtrToStructure<NativeMethods.KBDLLHOOKSTRUCT>(lParam);
-            if ((info.flags & NativeMethods.LLKHF_INJECTED) != 0)
-            {
-                return PassThrough(wParam, lParam);
-            }
-
             var vk = (int)info.vkCode;
             var message = wParam.ToInt32();
             var isDown = message == NativeMethods.WM_KEYDOWN || message == NativeMethods.WM_SYSKEYDOWN;
@@ -204,6 +200,10 @@ internal sealed class KeyboardHook : IDisposable
             paused,
             ShiftFEnabled?.Invoke() ?? true,
             AltSemicolonEnabled?.Invoke() ?? true);
+        if (action != TriggerAction.None)
+        {
+            DebugLog.Write($"Hook action={action} vk=0x{vk:X2} shift={ShiftDown} ctrl={CtrlDown} alt={AltDown} win={WinDown} paused={paused}");
+        }
 
         switch (action)
         {
@@ -220,10 +220,12 @@ internal sealed class KeyboardHook : IDisposable
             case TriggerAction.ShiftF:
                 if (ShouldPassShiftF?.Invoke() == true)
                 {
+                    DebugLog.Write("ShiftF pass-through");
                     return PassThrough(wParam, lParam);
                 }
 
                 _latchedVk = vk;
+                DebugLog.Write("ShiftF trigger");
                 Raise(ShiftFTriggered);
                 return Suppress();
 

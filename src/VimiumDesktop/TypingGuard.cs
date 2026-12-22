@@ -31,18 +31,24 @@ internal sealed class TypingGuard
         }
 
         var settings = _getSettings();
-        if (settings.ShouldSkipProcess(ProcessNames.GetName((int)pid)))
+        var processName = ProcessNames.GetName((int)pid);
+        if (settings.ShouldSkipProcess(processName))
         {
+            DebugLog.Write($"TypingGuard skip process={processName}");
             return true;
         }
 
         var legacyClass = GetLegacyFocusClass(foreground);
         if (TypingGuardPolicy.IsLegacyEditClass(legacyClass))
         {
+            DebugLog.Write($"TypingGuard legacy edit class={legacyClass} process={processName}");
             return true;
         }
 
-        return TypingGuardPolicy.ShouldPassThrough(GetFocusSnapshot(legacyClass));
+        var snapshot = GetFocusSnapshot(legacyClass);
+        var pass = TypingGuardPolicy.ShouldPassThrough(snapshot);
+        DebugLog.Write($"TypingGuard process={processName} legacy={legacyClass} kind={snapshot.Kind} timedOut={snapshot.TimedOut} pass={pass}");
+        return pass;
     }
 
     private static string? GetLegacyFocusClass(IntPtr foreground)
