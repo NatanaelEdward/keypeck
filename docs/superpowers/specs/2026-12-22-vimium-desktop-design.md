@@ -49,9 +49,9 @@ Give the user Vimium's core pleasure — press **Shift+F**, see labels on clicka
 Solution `VimiumDesktop.sln`:
 
 - `src/VimiumDesktop.Core` — pure logic, no WPF/Win32 UI dependencies:
-  - hint label generation (fixed-length base-13 labels from Vimium's `sadfjklewcmpgh`; all labels same length: 1 char for ≤13 targets, 2 for ≤169, 3 above)
+  - hint label generation (fixed-length base-14 labels from Vimium's 14-character `sadfjklewcmpgh`; all labels same length: 1 char for ≤14 targets, 2 for ≤196, 3 above)
   - prefix matching and target ordering
-  - grid layout (≤169 cells, roughly square, active-monitor dimensions in physical pixels)
+  - grid layout (≤196 cells, roughly square, active-monitor dimensions in physical pixels)
   - geometry helpers (clamping, label collision avoidance)
   - settings model and JSON persistence
   - typing-target classification from a small `FocusedTarget` snapshot
@@ -71,7 +71,7 @@ Solution `VimiumDesktop.sln`:
 
 - Labels: fixed-length, prefix-free; targets ordered active window first, then other windows in z-order, taskbar last; within a window in UIA tree order. Typed prefix filters visible labels; full label triggers action. Wrong letters that cannot match any label cancel hint mode; Backspace pops one character (and cancels if prefix is empty in hint mode).
 - Hint keys: alphabet chars `s a d f j k l e w c m p g h`; Shift ignored while typing labels; modifiers alone ignored; all non-modifier keys swallowed while overlay is active.
-- Grid: active monitor of the foreground window; columns/rows chosen so `cols * rows <= 169` and roughly match screen aspect (16×10 for 16:9); each cell labeled with 2 chars. After picking a cell, pointer moves to cell center; arrow keys/`h j k l` nudge 10 px (Shift = 50 px, Alt = 1 px); `Enter`/`Space` clicks; `Backspace` returns to grid; `Esc` cancels.
+- Grid: active monitor of the foreground window; columns/rows chosen so `cols * rows <= 196` and roughly match screen aspect; each cell labeled with 2 chars. After picking a cell, pointer moves to cell center; arrow keys/`h j k l` nudge 10 px (Shift = 50 px, Alt = 1 px); `Enter`/`Space` clicks; `Backspace` returns to grid; `Esc` cancels.
 - Trigger semantics: `Shift+F` when not typing opens hints; if foreground is in skip list or guard says typing, it passes through untouched. `Alt+;` bypasses the typing guard and opens hints unless paused or overlay is active, but still excludes skipped processes from scanning; if only skipped apps are visible it falls back to grid. `Ctrl+Alt+F12` toggles pause. Skipped browsers are passed through so the installed Vimium extension keeps handling Chrome pages.
 - Target rule: include enabled, on-screen UIA elements of type `Button`, `Hyperlink`, `TabItem`, `MenuItem`, `CheckBox`, `RadioButton`, `ComboBox`, `Edit`, `ListItem`, `TreeItem`, `SplitButton`, or `DataItem`; exclude `Group`, `Pane`, `Document`, `Window`, `Text`, `Image`, `Slider`, `Spinner`, and `Custom` even if they advertise `Invoke`. Type membership is sufficient (patterns are optional, because taskbar buttons only expose `ScrollItem`); a candidate must be at least 4×4 px, intersect a monitor, and pass the occlusion hit-test at its center or one of four quarter points. Active window targets first, then other windows in z-order, taskbar last; cap 600.
 - Mouse/focus while active: overlay is click-through; any mouse button down cancels hint mode and still reaches the underlying app; any foreground-window change (Alt+Tab, app switch, focus stolen) cancels hint mode.

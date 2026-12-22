@@ -54,15 +54,15 @@ Run `git init`; create `.gitignore` (`bin/`, `obj/`, `.vs/`, `TestResults/`, `di
 
 - [ ] **Step 2: Write failing tests**
 
-`HintLabelsTests`: 0→empty; 1→`["s"]`; 13→all single chars; 14→all 2 chars, first `"ss"`, second `"sa"`; 169→all 2-char; 170→all 3-char; all unique; every label length equals `ceil(log13(count))` (minimum 1); all labels use only `Alphabet`.
+`HintLabelsTests`: 0→empty; 1→`["s"]`; 14→all single chars; 15→all 2 chars, first `"ss"`, second `"sa"`; 196→all 2-char; 197→all 3-char; all unique; every label length equals `ceil(log14(count))` (minimum 1); all labels use only `Alphabet`.
 
-`HintMatcherTests`: initial visible = all; typing prefix filters and preserves order; completing a label sets `CompletedIndex`; wrong alphabet char returns `Ignored`; char that leaves zero matches returns `NoMatch`; `Backspace` removes one char, returns false when empty; fixed-length labels never complete early; `"s"` then `"a"` completes index 1 for 14 labels.
+`HintMatcherTests`: initial visible = all; typing prefix filters and preserves order; completing a label sets `CompletedIndex`; wrong alphabet char returns `Ignored`; char that leaves zero matches returns `NoMatch`; `Backspace` removes one char, returns false when empty; fixed-length labels never complete early; `"s"` then `"a"` completes index 1 for 15 labels.
 
 `TriggerPolicyTests`: `Shift+F` (vk 0x46) → `ShiftF`; with Ctrl/Alt/Win → `None`; `Alt+;` (vk 0xBA) → `AltSemicolon`; `Ctrl+Alt+;` (AltGr) → `None`; `Ctrl+Alt+F12` → `PauseToggle`; disabled trigger → `None`; paused → only `PauseToggle`; repeat → `None`.
 
 - [ ] **Step 3: Run tests to confirm failure** (`dotnet test`).
 
-- [ ] **Step 4: Implement `HintLabels`, `HintMatcher`, `TriggerPolicy`** per the signatures above. Labels: `length = 1; while (Pow(Alphabet.Length, length) < count) length++;` then base-13 padded with alphabet order. `Type`: lowercase; not in alphabet → `Ignored`; append; zero matches → `NoMatch`; single exact match → `Completed`; else `Updated`. `Classify`: PauseToggle first (vk 0x7B + ctrl + alt, no shift/win); then `Alt+;` if enabled (alt, not ctrl, not win, shift allowed? no: shift false); then Shift+F if enabled (shift, no ctrl/alt/win); paused blocks ShiftF/AltSemicolon; repeat blocks all.
+- [ ] **Step 4: Implement `HintLabels`, `HintMatcher`, `TriggerPolicy`** per the signatures above. Labels: `length = 1; while (Pow(Alphabet.Length, length) < count) length++;` then base-14 padded with alphabet order. `Type`: lowercase; not in alphabet → `Ignored`; append; zero matches → `NoMatch`; single exact match → `Completed`; else `Updated`. `Classify`: PauseToggle first (vk 0x7B + ctrl + alt, no shift/win); then `Alt+;` if enabled (alt, not ctrl, not win, shift allowed? no: shift false); then Shift+F if enabled (shift, no ctrl/alt/win); paused blocks ShiftF/AltSemicolon; repeat blocks all.
 
 - [ ] **Step 5: Run tests; commit** (`git add -A && git commit -m "scaffold core hint logic"`).
 
@@ -83,10 +83,10 @@ Run `git init`; create `.gitignore` (`bin/`, `obj/`, `.vs/`, `TestResults/`, `di
 
 - [ ] **Step 1: Write failing tests**
 
-`GridLayoutTests`: 1920×1080 → 160 cells (16×10), all 2-char labels, unique; 3840×2160 → 160 cells; 1280×1024 → ≤169 cells and 2-char labels; 300×200 → >0 cells, ≤169; cells tile the monitor without gaps/overlaps (check right/bottom edges and neighbor adjacency); labels row-major from `HintLabels.Generate(count)`; negative-origin monitor (`X=-1920`) works. `PointerNudge`: 10 px steps, shift 50, alt 1, clamped at bounds, alt+shift → 1 px.
+`GridLayoutTests`: 1920×1080 → 187 cells (17×11), all 2-char labels, unique; 3840×2160 → 187 cells; 1280×1024 → 195 cells (15×13) and 2-char labels; 300×200 → 187 cells, ≤196; cells tile the monitor without gaps/overlaps (check right/bottom edges and neighbor adjacency); labels row-major from `HintLabels.Generate(count)`; negative-origin monitor (`X=-1920`) works. `PointerNudge`: 10 px steps, shift 50, alt 1, clamped at bounds, alt+shift → 1 px.
 
 - [ ] **Step 2: Run tests, confirm failure.**
-- [ ] **Step 3: Implement `PixelRect`, `GridLayout`, `PointerNudge`.** Grid: `rows = clamp(round(sqrt(169.0 * height / width)), 1, 13)`, `cols = min(169 / rows, max(1, width))`; cap cols so `cols*rows <= 169`; cell bounds use integer division and last cell reaches monitor edge; labels = `HintLabels.Generate(cols*rows)`.
+- [ ] **Step 3: Implement `PixelRect`, `GridLayout`, `PointerNudge`.** Grid: `rows = clamp(round(sqrt(196.0 * height / width), AwayFromZero), 1, 196)`, `cols = min(196 / rows, max(1, width))`; cell bounds use integer division and last cell reaches monitor edge; labels = `HintLabels.Generate(cols*rows)`.
 - [ ] **Step 4: Run tests; commit.**
 
 ---
