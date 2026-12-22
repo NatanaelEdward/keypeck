@@ -1,4 +1,3 @@
-using System.Text;
 using VimiumDesktop.Core;
 using VimiumDesktop.Native;
 
@@ -8,16 +7,13 @@ internal static class DesktopIconScanner
 {
     private const uint LvmGetItemCount = 0x1004;
     private const uint LvmGetItemRect = 0x100E;
-    private const uint LvmGetItemTextW = 0x1073;
     private const uint SmtoAbortIfHung = 0x0002;
     private const uint ProcessAccess = 0x0008 | 0x0010 | 0x0020 | 0x0400;
     private const uint MemCommit = 0x1000;
     private const uint MemReserve = 0x2000;
     private const uint PageReadWrite = 0x04;
     private const uint MemRelease = 0x8000;
-    private const int RemoteBufferSize = 1024;
-    private const int TextBufferOffset = 88;
-    private const int MaxTextChars = 260;
+    private const int RemoteBufferSize = 64;
 
     public static List<HintTarget> Scan(
         IntPtr foregroundHwnd,
@@ -77,6 +73,7 @@ internal static class DesktopIconScanner
 
             var isForeground = foregroundHwnd == rootWindow || foregroundHwnd == listView;
             var limit = Math.Min(count, maxTargets);
+            var rectBytes = new byte[16];
             for (var i = 0; i < limit; i++)
             {
                 if ((i & 15) == 0)
@@ -84,7 +81,7 @@ internal static class DesktopIconScanner
                     ct.ThrowIfCancellationRequested();
                 }
 
-                if (!TryGetItemBounds(process, remote, listView, i, out var bounds) || !bounds.Intersects(virtualScreen))
+                if (!TryGetItemBounds(process, remote, listView, i, rectBytes, out var bounds) || !bounds.Intersects(virtualScreen))
                 {
                     continue;
                 }
@@ -95,21 +92,18 @@ internal static class DesktopIconScanner
                     continue;
                 }
 
-                var name = TryGetItemText(process, remote, listView, i) ?? string.Empty;
                 var monitorHandle = NativeMethods.MonitorFromPoint(
                     new NativeMethods.POINT { X = clickPoint.Value.X, Y = clickPoint.Value.Y },
                     NativeMethods.MONITOR_DEFAULTTONEAREST);
 
                 targets.Add(new HintTarget(
-                    null,
                     rootWindow,
                     bounds,
                     clickPoint.Value.X,
                     clickPoint.Value.Y,
                     monitorHandle,
                     isForeground,
-                    "DesktopIcon",
-                    name));
+                    "DesktopIcon"));
             }
         }
         finally
@@ -181,10 +175,16 @@ internal static class DesktopIconScanner
         return (foundRoot, foundList);
     }
 
-    private static bool TryGetItemBounds(IntPtr process, IntPtr remote, IntPtr listView, int index, out PixelRect bounds)
+    private static bool TryGetItemBounds(
+        IntPtr process,
+        IntPtr remote,
+        IntPtr listView,
+        int index,
+        byte[] rectBytes,
+        out PixelRect bounds)
     {
         bounds = default;
-        var rectBytes = new byte[16];
+        Array.Clear(rectBytes);
         if (!WriteBytes(process, remote, rectBytes, rectBytes.Length))
         {
             return false;
@@ -222,41 +222,6 @@ internal static class DesktopIconScanner
             bottomRight.X - topLeft.X,
             bottomRight.Y - topLeft.Y);
         return bounds.Width >= 8 && bounds.Height >= 8;
-    }
-
-    private static string? TryGetItemText(IntPtr process, IntPtr remote, IntPtr listView, int index)
-    {
-        var item = new byte[TextBufferOffset];
-        BitConverter.GetBytes(1u).CopyTo(item, 0);
-        BitConverter.GetBytes(index).CopyTo(item, 4);
-        BitConverter.GetBytes(0).CopyTo(item, 8);
-        BitConverter.GetBytes(remote.ToInt64() + TextBufferOffset).CopyTo(item, 24);
-        BitConverter.GetBytes(MaxTextChars).CopyTo(item, 32);
-
-        if (!WriteBytes(process, remote, item, item.Length))
-        {
-            return null;
-        }
-
-        if (!SendLv(listView, LvmGetItemTextW, new IntPtr(index), remote, out _))
-        {
-            return null;
-        }
-
-        var textBytes = new byte[MaxTextChars * 2];
-        if (!ReadBytes(process, new IntPtr(remote.ToInt64() + TextBufferOffset), textBytes, textBytes.Length))
-        {
-            return null;
-        }
-
-        var text = Encoding.Unicode.GetString(textBytes);
-        var terminator = text.IndexOf('\0');
-        if (terminator >= 0)
-        {
-            text = text[..terminator];
-        }
-
-        return text.Trim();
     }
 
     private static bool SendLv(IntPtr listView, uint message, IntPtr wParam, IntPtr lParam, out IntPtr result)

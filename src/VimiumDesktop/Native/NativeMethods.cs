@@ -3,7 +3,7 @@ using System.Text;
 
 namespace VimiumDesktop.Native;
 
-internal static class NativeMethods
+internal static partial class NativeMethods
 {
     public const int WH_KEYBOARD_LL = 13;
     public const int WH_MOUSE_LL = 14;

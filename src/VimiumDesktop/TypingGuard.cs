@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Windows.Automation;
+using Interop.UIAutomationClient;
 using VimiumDesktop.Core;
 using VimiumDesktop.Native;
 
@@ -87,13 +87,28 @@ internal sealed class TypingGuard
         {
             var task = Task.Run(() =>
             {
-                var element = AutomationElement.FocusedElement;
-                if (element == null)
+                IUIAutomation? uia = null;
+                IUIAutomationElement? element = null;
+                try
                 {
-                    return new FocusSnapshot(FocusKind.Unknown, legacyClass);
-                }
+                    uia = new CUIAutomation();
+                    element = uia.GetFocusedElement();
+                    if (element == null)
+                    {
+                        return new FocusSnapshot(FocusKind.Unknown, legacyClass);
+                    }
 
-                return new FocusSnapshot(MapKind(element.Current.ControlType), legacyClass);
+                    return new FocusSnapshot(MapKind(element.CurrentControlType), legacyClass);
+                }
+                catch
+                {
+                    return new FocusSnapshot(FocusKind.Unknown, legacyClass, TimedOut: true);
+                }
+                finally
+                {
+                    ComRelease.Release(element);
+                    ComRelease.Release(uia);
+                }
             });
 
             if (task.Wait(FocusWaitMilliseconds))
@@ -114,33 +129,13 @@ internal sealed class TypingGuard
         }
     }
 
-    private static FocusKind MapKind(ControlType type)
+    private static FocusKind MapKind(int controlTypeId) => controlTypeId switch
     {
-        if (type == ControlType.Edit)
-        {
-            return FocusKind.Edit;
-        }
-
-        if (type == ControlType.ComboBox)
-        {
-            return FocusKind.ComboBox;
-        }
-
-        if (type == ControlType.DataItem)
-        {
-            return FocusKind.DataItem;
-        }
-
-        if (type == ControlType.Document)
-        {
-            return FocusKind.Document;
-        }
-
-        if (type == ControlType.Button)
-        {
-            return FocusKind.Button;
-        }
-
-        return FocusKind.Other;
-    }
+        UIA_ControlTypeIds.UIA_EditControlTypeId => FocusKind.Edit,
+        UIA_ControlTypeIds.UIA_ComboBoxControlTypeId => FocusKind.ComboBox,
+        UIA_ControlTypeIds.UIA_DataItemControlTypeId => FocusKind.DataItem,
+        UIA_ControlTypeIds.UIA_DocumentControlTypeId => FocusKind.Document,
+        UIA_ControlTypeIds.UIA_ButtonControlTypeId => FocusKind.Button,
+        _ => FocusKind.Other,
+    };
 }

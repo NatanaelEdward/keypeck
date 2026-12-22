@@ -1,62 +1,31 @@
-using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
-using System.Windows.Forms;
+using VimiumDesktop.Native;
 
 namespace VimiumDesktop;
 
-public sealed class TrayIcon : IDisposable
+internal sealed class TrayIcon : IDisposable
 {
-    private readonly NotifyIcon _notifyIcon;
-    private readonly ContextMenuStrip _menu;
-    private readonly ToolStripMenuItem _pauseItem;
-    private readonly ToolStripMenuItem _skipBrowsersItem;
-    private readonly Icon _icon;
-    private readonly IntPtr _iconHandle;
+    public const uint WmTrayIcon = NativeMethods.WM_APP + 2;
+
+    private const uint TrayIconId = 1;
+    private const uint CmdPause = 1;
+    private const uint CmdSkipBrowsers = 2;
+    private const uint CmdSettings = 3;
+    private const uint CmdHelp = 4;
+    private const uint CmdQuit = 5;
+
+    private readonly IntPtr _owner;
+    private IntPtr _iconLarge;
+    private IntPtr _iconSmall;
     private bool _paused;
     private bool _skipBrowsers = true;
+    private bool _added;
 
-    public TrayIcon()
+    public TrayIcon(IntPtr owner)
     {
-        _icon = CreateIcon(out _iconHandle);
-        _menu = new ContextMenuStrip();
-
-        _pauseItem = new ToolStripMenuItem("Pause hints");
-        _pauseItem.Click += (_, _) => PauseToggled?.Invoke();
-
-        _skipBrowsersItem = new ToolStripMenuItem("Skip web browsers") { Checked = true };
-        _skipBrowsersItem.Click += (_, _) =>
-        {
-            var newValue = !_skipBrowsersItem.Checked;
-            SetSkipBrowsers(newValue);
-            SkipBrowsersToggled?.Invoke(newValue);
-        };
-
-        var settingsItem = new ToolStripMenuItem("Settings...");
-        settingsItem.Click += (_, _) => SettingsRequested?.Invoke();
-
-        var helpItem = new ToolStripMenuItem("How to use");
-        helpItem.Click += (_, _) => HelpRequested?.Invoke();
-
-        var quitItem = new ToolStripMenuItem("Quit");
-        quitItem.Click += (_, _) => QuitRequested?.Invoke();
-
-        _menu.Items.Add(_pauseItem);
-        _menu.Items.Add(_skipBrowsersItem);
-        _menu.Items.Add(new ToolStripSeparator());
-        _menu.Items.Add(settingsItem);
-        _menu.Items.Add(helpItem);
-        _menu.Items.Add(new ToolStripSeparator());
-        _menu.Items.Add(quitItem);
-
-        _notifyIcon = new NotifyIcon
-        {
-            Icon = _icon,
-            ContextMenuStrip = _menu,
-            Visible = true,
-            Text = "Vimium Desktop - Shift+F hints",
-        };
-        _notifyIcon.DoubleClick += (_, _) => SettingsRequested?.Invoke();
+        _owner = owner;
+        LoadIcons();
+        AddIcon();
     }
 
     public event Action? PauseToggled;
@@ -69,70 +38,171 @@ public sealed class TrayIcon : IDisposable
 
     public event Action? QuitRequested;
 
-    public bool IsPaused => _paused;
+    public void HandleCallback(IntPtr lParam)
+    {
+        var message = lParam.ToInt32();
+        if (message == (int)NativeMethods.WM_RBUTTONUP || message == (int)NativeMethods.WM_CONTEXTMENU)
+        {
+            ShowMenu();
+        }
+        else if (message == (int)NativeMethods.WM_LBUTTONDBLCLK)
+        {
+            SettingsRequested?.Invoke();
+        }
+    }
+
+    public void HandleTaskbarCreated()
+    {
+        _added = false;
+        AddIcon();
+    }
 
     public void SetPaused(bool paused)
     {
         _paused = paused;
-        _pauseItem.Checked = paused;
-        _pauseItem.Text = paused ? "Resume hints" : "Pause hints";
-        _notifyIcon.Text = paused
-            ? "Vimium Desktop - paused (Ctrl+Alt+F12)"
-            : "Vimium Desktop - Shift+F hints";
+        UpdateTip();
     }
 
     public void SetSkipBrowsers(bool skip)
     {
         _skipBrowsers = skip;
-        _skipBrowsersItem.Checked = skip;
     }
 
     public void Dispose()
     {
-        _notifyIcon.Visible = false;
-        _notifyIcon.Dispose();
-        _menu.Dispose();
-        _icon.Dispose();
-        DestroyIcon(_iconHandle);
-    }
-
-    [DllImport("user32.dll")]
-    private static extern bool DestroyIcon(IntPtr hIcon);
-
-    private static Icon CreateIcon(out IntPtr handle)
-    {
-        using var bitmap = new Bitmap(32, 32);
-        using (var graphics = Graphics.FromImage(bitmap))
+        if (_added)
         {
-            graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            graphics.Clear(Color.Transparent);
-
-            using var path = new GraphicsPath();
-            const int inset = 2;
-            const int size = 28;
-            const int radius = 6;
-            path.AddArc(inset, inset, radius * 2, radius * 2, 180, 90);
-            path.AddArc(inset + size - radius * 2, inset, radius * 2, radius * 2, 270, 90);
-            path.AddArc(inset + size - radius * 2, inset + size - radius * 2, radius * 2, radius * 2, 0, 90);
-            path.AddArc(inset, inset + size - radius * 2, radius * 2, radius * 2, 90, 90);
-            path.CloseFigure();
-
-            using var fill = new SolidBrush(Color.FromArgb(255, 247, 133));
-            using var border = new Pen(Color.FromArgb(227, 190, 35), 2f);
-            graphics.FillPath(fill, path);
-            graphics.DrawPath(border, path);
-
-            using var font = new Font("Segoe UI", 18, FontStyle.Bold, GraphicsUnit.Pixel);
-            using var textBrush = new SolidBrush(Color.FromArgb(17, 17, 17));
-            using var format = new StringFormat
-            {
-                Alignment = StringAlignment.Center,
-                LineAlignment = StringAlignment.Center,
-            };
-            graphics.DrawString("f", font, textBrush, new RectangleF(0, 1, 32, 32), format);
+            var data = CreateData(0);
+            NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_DELETE, ref data);
+            _added = false;
         }
 
-        handle = bitmap.GetHicon();
-        return Icon.FromHandle(handle);
+        if (_iconSmall != IntPtr.Zero)
+        {
+            NativeMethods.DestroyIcon(_iconSmall);
+            _iconSmall = IntPtr.Zero;
+        }
+
+        if (_iconLarge != IntPtr.Zero)
+        {
+            NativeMethods.DestroyIcon(_iconLarge);
+            _iconLarge = IntPtr.Zero;
+        }
+    }
+
+    private void LoadIcons()
+    {
+        var path = Environment.ProcessPath;
+        if (!string.IsNullOrEmpty(path))
+        {
+            NativeMethods.ExtractIconExW(path, 0, out _iconLarge, out _iconSmall, 1);
+        }
+    }
+
+    private void AddIcon()
+    {
+        var data = CreateData(NativeMethods.NIF_MESSAGE | NativeMethods.NIF_ICON | NativeMethods.NIF_TIP);
+        if (NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_ADD, ref data))
+        {
+            _added = true;
+        }
+    }
+
+    private void UpdateTip()
+    {
+        if (!_added)
+        {
+            return;
+        }
+
+        var data = CreateData(NativeMethods.NIF_TIP);
+        NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_MODIFY, ref data);
+    }
+
+    private NativeMethods.NOTIFYICONDATAW CreateData(uint flags)
+    {
+        var icon = _iconSmall != IntPtr.Zero ? _iconSmall : _iconLarge;
+        return new NativeMethods.NOTIFYICONDATAW
+        {
+            cbSize = Marshal.SizeOf<NativeMethods.NOTIFYICONDATAW>(),
+            hWnd = _owner,
+            uID = TrayIconId,
+            uFlags = flags,
+            uCallbackMessage = WmTrayIcon,
+            hIcon = icon,
+            szTip = _paused
+                ? "Vimium Desktop - paused (Ctrl+Alt+F12)"
+                : "Vimium Desktop - Shift+F hints",
+            szInfo = string.Empty,
+            szInfoTitle = string.Empty,
+        };
+    }
+
+    private void ShowMenu()
+    {
+        NativeMethods.SetForegroundWindow(_owner);
+        NativeMethods.GetCursorPos(out var cursor);
+        var menu = NativeMethods.CreatePopupMenu();
+        if (menu == IntPtr.Zero)
+        {
+            return;
+        }
+
+        try
+        {
+            NativeMethods.AppendMenuW(
+                menu,
+                NativeMethods.MF_STRING | (_paused ? NativeMethods.MF_CHECKED : 0),
+                new UIntPtr(CmdPause),
+                _paused ? "Resume hints" : "Pause hints");
+            NativeMethods.AppendMenuW(
+                menu,
+                NativeMethods.MF_STRING | (_skipBrowsers ? NativeMethods.MF_CHECKED : 0),
+                new UIntPtr(CmdSkipBrowsers),
+                "Skip web browsers");
+            NativeMethods.AppendMenuW(menu, NativeMethods.MF_SEPARATOR, UIntPtr.Zero, null);
+            NativeMethods.AppendMenuW(menu, NativeMethods.MF_STRING, new UIntPtr(CmdSettings), "Settings...");
+            NativeMethods.AppendMenuW(menu, NativeMethods.MF_STRING, new UIntPtr(CmdHelp), "How to use");
+            NativeMethods.AppendMenuW(menu, NativeMethods.MF_SEPARATOR, UIntPtr.Zero, null);
+            NativeMethods.AppendMenuW(menu, NativeMethods.MF_STRING, new UIntPtr(CmdQuit), "Quit");
+
+            var command = NativeMethods.TrackPopupMenuEx(
+                menu,
+                NativeMethods.TPM_RIGHTBUTTON | NativeMethods.TPM_RETURNCMD | NativeMethods.TPM_NONOTIFY,
+                cursor.X,
+                cursor.Y,
+                _owner,
+                IntPtr.Zero);
+            HandleCommand(command);
+        }
+        finally
+        {
+            NativeMethods.DestroyMenu(menu);
+            NativeMethods.PostMessageW(_owner, NativeMethods.WM_NULL, IntPtr.Zero, IntPtr.Zero);
+        }
+    }
+
+    private void HandleCommand(uint command)
+    {
+        switch (command)
+        {
+            case CmdPause:
+                PauseToggled?.Invoke();
+                break;
+            case CmdSkipBrowsers:
+                var newValue = !_skipBrowsers;
+                SetSkipBrowsers(newValue);
+                SkipBrowsersToggled?.Invoke(newValue);
+                break;
+            case CmdSettings:
+                SettingsRequested?.Invoke();
+                break;
+            case CmdHelp:
+                HelpRequested?.Invoke();
+                break;
+            case CmdQuit:
+                QuitRequested?.Invoke();
+                break;
+        }
     }
 }

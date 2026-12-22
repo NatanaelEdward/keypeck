@@ -1,4 +1,3 @@
-using System.Windows.Threading;
 using VimiumDesktop.Core;
 using VimiumDesktop.Native;
 
@@ -8,6 +7,7 @@ internal sealed class HintController : IDisposable
 {
     private const int ScanTimeoutMilliseconds = 2500;
     private const int ActionDelayMilliseconds = 40;
+    private const uint ForegroundTimerId = 1;
 
     private enum State
     {
@@ -18,13 +18,12 @@ internal sealed class HintController : IDisposable
         Nudge,
     }
 
-    private readonly Dispatcher _dispatcher;
-    private readonly Func<AppSettings> _getSettings;
+    private readonly UiDispatcher _dispatcher;
+    private readonly IntPtr _timerWindow;
     private readonly UiaScanner _scanner;
     private readonly ActionExecutor _executor;
     private readonly OverlayManager _overlays;
     private readonly MouseHook _mouseHook;
-    private readonly DispatcherTimer _foregroundTimer;
 
     private State _state = State.Idle;
     private int _activeFlag;
@@ -42,33 +41,20 @@ internal sealed class HintController : IDisposable
     private int _nudgeY;
 
     public HintController(
-        Dispatcher dispatcher,
-        Func<AppSettings> getSettings,
+        UiDispatcher dispatcher,
+        IntPtr timerWindow,
         UiaScanner scanner,
         ActionExecutor executor,
         OverlayManager overlays,
         MouseHook mouseHook)
     {
         _dispatcher = dispatcher;
-        _getSettings = getSettings;
+        _timerWindow = timerWindow;
         _scanner = scanner;
         _executor = executor;
         _overlays = overlays;
         _mouseHook = mouseHook;
-        _mouseHook.CancelRequested = () => _dispatcher.BeginInvoke(Cancel);
-        _foregroundTimer = new DispatcherTimer(DispatcherPriority.Input, dispatcher)
-        {
-            Interval = TimeSpan.FromMilliseconds(150),
-        };
-        _foregroundTimer.Tick += (_, _) =>
-        {
-            var current = NativeMethods.GetForegroundWindow();
-            if (_state != State.Idle && current != _foregroundHwnd)
-            {
-                DebugLog.Write($"Foreground changed 0x{_foregroundHwnd.ToInt64():X} -> 0x{current.ToInt64():X}; cancelling");
-                Cancel();
-            }
-        };
+        _mouseHook.CancelRequested = () => _dispatcher.Post(Cancel);
     }
 
     public bool IsActive => Volatile.Read(ref _activeFlag) != 0;
@@ -84,12 +70,12 @@ internal sealed class HintController : IDisposable
         }
 
         DebugLog.Write("RequestHintMode accepted");
-        _dispatcher.BeginInvoke(StartHintMode);
+        _dispatcher.Post(StartHintMode);
     }
 
     public void RequestCancel()
     {
-        _dispatcher.BeginInvoke(Cancel);
+        _dispatcher.Post(Cancel);
     }
 
     public void HandleHookKey(int vkCode)
@@ -97,7 +83,7 @@ internal sealed class HintController : IDisposable
         if (IsActive)
         {
             DebugLog.Write($"HandleHookKey vk=0x{vkCode:X2} state={_state}");
-            _dispatcher.BeginInvoke(() => ProcessKey(vkCode));
+            _dispatcher.Post(() => ProcessKey(vkCode));
         }
     }
 
@@ -110,23 +96,20 @@ internal sealed class HintController : IDisposable
         }
     }
 
+    public void OnForegroundTimer()
+    {
+        var current = NativeMethods.GetForegroundWindow();
+        if (_state != State.Idle && current != _foregroundHwnd)
+        {
+            DebugLog.Write($"Foreground changed 0x{_foregroundHwnd.ToInt64():X} -> 0x{current.ToInt64():X}; cancelling");
+            Cancel();
+        }
+    }
+
     public void Dispose()
     {
-        void Cleanup()
-        {
-            SetInactive();
-            _foregroundTimer.Stop();
-            _mouseHook.CancelRequested = null;
-        }
-
-        if (_dispatcher.CheckAccess())
-        {
-            Cleanup();
-        }
-        else
-        {
-            _dispatcher.Invoke(Cleanup);
-        }
+        SetInactive();
+        _mouseHook.CancelRequested = null;
     }
 
     private void StartHintMode()
@@ -156,7 +139,7 @@ internal sealed class HintController : IDisposable
         _scanCts = new CancellationTokenSource();
         _state = State.Scanning;
         _mouseHook.Install();
-        _foregroundTimer.Start();
+        NativeMethods.SetTimer(_timerWindow, new UIntPtr(ForegroundTimerId), 150, IntPtr.Zero);
 
         var generation = _generation;
         var cts = _scanCts;
@@ -168,7 +151,7 @@ internal sealed class HintController : IDisposable
         try
         {
             var scanTask = _scanner.ScanAsync(foregroundHwnd, cts.Token);
-            var completed = await Task.WhenAny(scanTask, Task.Delay(ScanTimeoutMilliseconds, cts.Token)).ConfigureAwait(true);
+            var completed = await Task.WhenAny(scanTask, Task.Delay(ScanTimeoutMilliseconds, cts.Token)).ConfigureAwait(false);
             if (generation != _generation || _state != State.Scanning)
             {
                 Observe(scanTask);
@@ -179,14 +162,14 @@ internal sealed class HintController : IDisposable
             {
                 cts.Cancel();
                 Observe(scanTask);
-                EnterGrid();
+                _dispatcher.Post(EnterGrid);
                 return;
             }
 
             IReadOnlyList<HintTarget> targets;
             try
             {
-                targets = await scanTask.ConfigureAwait(true);
+                targets = await scanTask.ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -197,34 +180,42 @@ internal sealed class HintController : IDisposable
                 targets = Array.Empty<HintTarget>();
             }
 
-            if (generation != _generation || _state != State.Scanning)
-            {
-                return;
-            }
-
-            DebugLog.Write($"Scan complete targets={targets.Count}");
-            if (targets.Count == 0)
-            {
-                EnterGrid();
-                return;
-            }
-
-            _targets = targets;
-            _labels = HintLabels.Generate(targets.Count);
-            _matcher = new HintMatcher(_labels);
-            _state = State.Hints;
-            _overlays.ShowHints(_targets, _labels, _matcher.Prefix);
+            _dispatcher.Post(() => OnScanCompleted(generation, targets));
         }
         catch (OperationCanceledException)
         {
         }
         catch
         {
-            if (generation == _generation && _state == State.Scanning)
+            _dispatcher.Post(() =>
             {
-                EnterGrid();
-            }
+                if (generation == _generation && _state == State.Scanning)
+                {
+                    EnterGrid();
+                }
+            });
         }
+    }
+
+    private void OnScanCompleted(int generation, IReadOnlyList<HintTarget> targets)
+    {
+        if (generation != _generation || _state != State.Scanning)
+        {
+            return;
+        }
+
+        DebugLog.Write($"Scan complete targets={targets.Count}");
+        if (targets.Count == 0)
+        {
+            EnterGrid();
+            return;
+        }
+
+        _targets = targets;
+        _labels = HintLabels.Generate(targets.Count);
+        _matcher = new HintMatcher(_labels);
+        _state = State.Hints;
+        _overlays.ShowHints(_targets, _labels, _matcher.Prefix);
     }
 
     private void EnterGrid()
@@ -250,7 +241,6 @@ internal sealed class HintController : IDisposable
         }
 
         DebugLog.Write($"ProcessKey vk=0x{vk:X2} state={_state}");
-
         if (vk == NativeMethods.VK_ESCAPE)
         {
             Cancel();
@@ -500,7 +490,7 @@ internal sealed class HintController : IDisposable
         _scanCts = null;
         _state = State.Idle;
         Volatile.Write(ref _activeFlag, 0);
-        _foregroundTimer.Stop();
+        NativeMethods.KillTimer(_timerWindow, new UIntPtr(ForegroundTimerId));
         _mouseHook.Uninstall();
         _overlays.HideAll();
         _targets = Array.Empty<HintTarget>();

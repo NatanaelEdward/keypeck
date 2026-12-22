@@ -1,4 +1,4 @@
-using System.Windows.Automation;
+using Interop.UIAutomationClient;
 using VimiumDesktop.Core;
 using VimiumDesktop.Native;
 
@@ -8,41 +8,53 @@ internal sealed class UiaScanner
 {
     private const int MaxTargets = 600;
 
-    private static readonly ControlType[] ActionableTypes =
+    private static readonly int[] ActionableTypeIds =
     {
-        ControlType.Button,
-        ControlType.Hyperlink,
-        ControlType.TabItem,
-        ControlType.MenuItem,
-        ControlType.CheckBox,
-        ControlType.RadioButton,
-        ControlType.ComboBox,
-        ControlType.Edit,
-        ControlType.ListItem,
-        ControlType.TreeItem,
-        ControlType.SplitButton,
-        ControlType.DataItem,
+        UIA_ControlTypeIds.UIA_ButtonControlTypeId,
+        UIA_ControlTypeIds.UIA_HyperlinkControlTypeId,
+        UIA_ControlTypeIds.UIA_TabItemControlTypeId,
+        UIA_ControlTypeIds.UIA_MenuItemControlTypeId,
+        UIA_ControlTypeIds.UIA_CheckBoxControlTypeId,
+        UIA_ControlTypeIds.UIA_RadioButtonControlTypeId,
+        UIA_ControlTypeIds.UIA_ComboBoxControlTypeId,
+        UIA_ControlTypeIds.UIA_EditControlTypeId,
+        UIA_ControlTypeIds.UIA_ListItemControlTypeId,
+        UIA_ControlTypeIds.UIA_TreeItemControlTypeId,
+        UIA_ControlTypeIds.UIA_SplitButtonControlTypeId,
+        UIA_ControlTypeIds.UIA_DataItemControlTypeId,
     };
 
-    private static readonly Condition TargetCondition = BuildCondition();
     private readonly Func<AppSettings> _getSettings;
+    private int _scanning;
 
     public UiaScanner(Func<AppSettings> getSettings)
     {
         _getSettings = getSettings;
     }
 
-    public Task<IReadOnlyList<HintTarget>> ScanAsync(IntPtr foregroundHwnd, CancellationToken ct) =>
-        Task.Run<IReadOnlyList<HintTarget>>(() => Scan(foregroundHwnd, ct), ct);
-
-    private static Condition BuildCondition()
+    public Task<IReadOnlyList<HintTarget>> ScanAsync(IntPtr foregroundHwnd, CancellationToken ct)
     {
-        var typeConditions = ActionableTypes
-            .Select(type => (Condition)new PropertyCondition(AutomationElement.ControlTypeProperty, type))
-            .ToArray();
-        return new AndCondition(
-            new PropertyCondition(AutomationElement.IsControlElementProperty, true),
-            new OrCondition(typeConditions));
+        if (Interlocked.CompareExchange(ref _scanning, 1, 0) != 0)
+        {
+            return Task.FromResult<IReadOnlyList<HintTarget>>(Array.Empty<HintTarget>());
+        }
+
+        return Task.Factory.StartNew(
+            () =>
+            {
+                try
+                {
+                    ct.ThrowIfCancellationRequested();
+                    return Scan(foregroundHwnd, ct);
+                }
+                finally
+                {
+                    Volatile.Write(ref _scanning, 0);
+                }
+            },
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
     }
 
     private IReadOnlyList<HintTarget> Scan(IntPtr foregroundHwnd, CancellationToken ct)
@@ -53,108 +65,164 @@ internal sealed class UiaScanner
         var regularTargets = new List<HintTarget>();
         var taskbarTargets = new List<HintTarget>();
 
-        foreach (var window in windows)
+        IUIAutomation? uia = null;
+        IUIAutomationCondition? controlCondition = null;
+        IUIAutomationCondition? typeCondition = null;
+        IUIAutomationCondition? targetCondition = null;
+        IUIAutomationCondition[]? typeConditions = null;
+        IUIAutomationCacheRequest? cache = null;
+
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            if (regularTargets.Count + taskbarTargets.Count >= MaxTargets)
+            uia = new CUIAutomation();
+            controlCondition = uia.CreatePropertyCondition(UIA_PropertyIds.UIA_IsControlElementPropertyId, true);
+            typeConditions = new IUIAutomationCondition[ActionableTypeIds.Length];
+            for (var i = 0; i < ActionableTypeIds.Length; i++)
             {
-                break;
+                typeConditions[i] = uia.CreatePropertyCondition(UIA_PropertyIds.UIA_ControlTypePropertyId, ActionableTypeIds[i]);
             }
 
-            AutomationElement root;
-            try
-            {
-                root = AutomationElement.FromHandle(window.Handle);
-            }
-            catch
-            {
-                continue;
-            }
+            typeCondition = uia.CreateOrConditionFromArray(typeConditions);
+            targetCondition = uia.CreateAndCondition(controlCondition, typeCondition);
 
-            AutomationElementCollection elements;
-            try
-            {
-                elements = root.FindAll(TreeScope.Descendants, TargetCondition);
-            }
-            catch
-            {
-                continue;
-            }
+            cache = uia.CreateCacheRequest();
+            cache.AddProperty(UIA_PropertyIds.UIA_ControlTypePropertyId);
+            cache.AddProperty(UIA_PropertyIds.UIA_BoundingRectanglePropertyId);
+            cache.AddProperty(UIA_PropertyIds.UIA_IsEnabledPropertyId);
+            cache.AddProperty(UIA_PropertyIds.UIA_IsOffscreenPropertyId);
+            cache.AutomationElementMode = AutomationElementMode.AutomationElementMode_None;
 
-            var inspected = 0;
-            foreach (AutomationElement element in elements)
+            foreach (var window in windows)
             {
-                if ((++inspected & 0x1F) == 0)
-                {
-                    ct.ThrowIfCancellationRequested();
-                }
-
+                ct.ThrowIfCancellationRequested();
                 if (regularTargets.Count + taskbarTargets.Count >= MaxTargets)
                 {
                     break;
                 }
 
+                IUIAutomationElement? root = null;
+                IUIAutomationElementArray? elements = null;
                 try
                 {
-                    if (!element.Current.IsEnabled || element.Current.IsOffscreen)
+                    root = uia.ElementFromHandle(window.Handle);
+                    if (root == null)
                     {
                         continue;
                     }
 
-                    var rect = element.Current.BoundingRectangle;
-                    if (!double.IsFinite(rect.X) || !double.IsFinite(rect.Y)
-                        || !double.IsFinite(rect.Width) || !double.IsFinite(rect.Height)
-                        || rect.Width < 4 || rect.Height < 4)
+                    elements = root.FindAllBuildCache(TreeScope.TreeScope_Descendants, targetCondition, cache);
+                    if (elements == null)
                     {
                         continue;
                     }
 
-                    var bounds = new PixelRect(
-                        (int)Math.Floor(rect.X),
-                        (int)Math.Floor(rect.Y),
-                        (int)Math.Ceiling(rect.Width),
-                        (int)Math.Ceiling(rect.Height));
-                    if (!bounds.Intersects(virtualScreen))
+                    var count = elements.Length;
+                    for (var i = 0; i < count; i++)
                     {
-                        continue;
-                    }
+                        if ((i & 0x1F) == 0)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                        }
 
-                    var clickPoint = FindVisibleClickPoint(window.Handle, bounds, virtualScreen);
-                    if (clickPoint == null)
-                    {
-                        continue;
-                    }
+                        if (regularTargets.Count + taskbarTargets.Count >= MaxTargets)
+                        {
+                            break;
+                        }
 
-                    var controlType = element.Current.ControlType.ProgrammaticName.Replace("ControlType.", string.Empty);
-                    var name = element.Current.Name ?? string.Empty;
-                    var monitorHandle = NativeMethods.MonitorFromPoint(
-                        new NativeMethods.POINT { X = clickPoint.Value.X, Y = clickPoint.Value.Y },
-                        NativeMethods.MONITOR_DEFAULTTONEAREST);
+                        IUIAutomationElement? element = null;
+                        try
+                        {
+                            element = elements.GetElement(i);
+                            if (element == null || element.CachedIsEnabled == 0 || element.CachedIsOffscreen != 0)
+                            {
+                                continue;
+                            }
 
-                    var target = new HintTarget(
-                        element,
-                        window.Handle,
-                        bounds,
-                        clickPoint.Value.X,
-                        clickPoint.Value.Y,
-                        monitorHandle,
-                        window.IsForeground,
-                        controlType,
-                        name);
-                    if (window.ClassName == "Shell_TrayWnd")
-                    {
-                        taskbarTargets.Add(target);
+                            var rect = element.CachedBoundingRectangle;
+                            var bounds = new PixelRect(
+                                rect.left,
+                                rect.top,
+                                rect.right - rect.left,
+                                rect.bottom - rect.top);
+                            if (bounds.Width < 4 || bounds.Height < 4 || !bounds.Intersects(virtualScreen))
+                            {
+                                continue;
+                            }
+
+                            var clickPoint = FindVisibleClickPoint(window.Handle, bounds, virtualScreen);
+                            if (clickPoint == null)
+                            {
+                                continue;
+                            }
+
+                            var monitorHandle = NativeMethods.MonitorFromPoint(
+                                new NativeMethods.POINT { X = clickPoint.Value.X, Y = clickPoint.Value.Y },
+                                NativeMethods.MONITOR_DEFAULTTONEAREST);
+
+                            var target = new HintTarget(
+                                window.Handle,
+                                bounds,
+                                clickPoint.Value.X,
+                                clickPoint.Value.Y,
+                                monitorHandle,
+                                window.IsForeground,
+                                ControlTypeName(element.CachedControlType));
+
+                            if (window.ClassName == "Shell_TrayWnd")
+                            {
+                                taskbarTargets.Add(target);
+                            }
+                            else
+                            {
+                                regularTargets.Add(target);
+                            }
+                        }
+                        catch
+                        {
+                            // The element disappeared or its provider failed; skip it.
+                        }
+                        finally
+                        {
+                            ComRelease.Release(element);
+                        }
                     }
-                    else
-                    {
-                        regularTargets.Add(target);
-                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
                 }
                 catch
                 {
-                    // The element disappeared or its provider failed; skip it.
+                }
+                finally
+                {
+                    ComRelease.Release(elements);
+                    ComRelease.Release(root);
                 }
             }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+        }
+        finally
+        {
+            ComRelease.Release(cache);
+            ComRelease.Release(targetCondition);
+            ComRelease.Release(typeCondition);
+            if (typeConditions != null)
+            {
+                foreach (var condition in typeConditions)
+                {
+                    ComRelease.Release(condition);
+                }
+            }
+
+            ComRelease.Release(controlCondition);
+            ComRelease.Release(uia);
         }
 
         var remaining = MaxTargets - regularTargets.Count - taskbarTargets.Count;
@@ -178,6 +246,23 @@ internal sealed class UiaScanner
         targets.AddRange(taskbarTargets);
         return targets;
     }
+
+    private static string ControlTypeName(int controlTypeId) => controlTypeId switch
+    {
+        UIA_ControlTypeIds.UIA_ButtonControlTypeId => "Button",
+        UIA_ControlTypeIds.UIA_HyperlinkControlTypeId => "Hyperlink",
+        UIA_ControlTypeIds.UIA_TabItemControlTypeId => "TabItem",
+        UIA_ControlTypeIds.UIA_MenuItemControlTypeId => "MenuItem",
+        UIA_ControlTypeIds.UIA_CheckBoxControlTypeId => "CheckBox",
+        UIA_ControlTypeIds.UIA_RadioButtonControlTypeId => "RadioButton",
+        UIA_ControlTypeIds.UIA_ComboBoxControlTypeId => "ComboBox",
+        UIA_ControlTypeIds.UIA_EditControlTypeId => "Edit",
+        UIA_ControlTypeIds.UIA_ListItemControlTypeId => "ListItem",
+        UIA_ControlTypeIds.UIA_TreeItemControlTypeId => "TreeItem",
+        UIA_ControlTypeIds.UIA_SplitButtonControlTypeId => "SplitButton",
+        UIA_ControlTypeIds.UIA_DataItemControlTypeId => "DataItem",
+        _ => "Other",
+    };
 
     private static List<WindowEntry> EnumerateWindows(IntPtr foregroundHwnd, AppSettings settings, PixelRect virtualScreen)
     {

@@ -1,4 +1,4 @@
-using System.Windows.Automation;
+using Interop.UIAutomationClient;
 using VimiumDesktop.Native;
 
 namespace VimiumDesktop;
@@ -6,89 +6,113 @@ namespace VimiumDesktop;
 internal sealed class ActionExecutor
 {
     public Task ExecuteAsync(HintTarget target, bool isForeground) =>
-        Task.Run(() => Execute(target, isForeground));
+        Task.Factory.StartNew(
+            () => Execute(target, isForeground),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
 
     private static void Execute(HintTarget target, bool isForeground)
     {
-        if (target.ControlTypeName == "DesktopIcon")
+        try
         {
-            NativeMethods.DoubleClick(target.ClickX, target.ClickY);
-            return;
-        }
-
-        if (!isForeground)
-        {
-            NativeMethods.LeftClick(target.ClickX, target.ClickY);
-            return;
-        }
-
-        if (target.ControlTypeName is "Edit" or "ComboBox" or "DataItem")
-        {
-            NativeMethods.LeftClick(target.ClickX, target.ClickY);
-            return;
-        }
-
-        if (target.Element != null)
-        {
-            try
+            if (target.ControlTypeName == "DesktopIcon")
             {
-                if (TryPatternAction(target.Element))
-                {
-                    return;
-                }
+                NativeMethods.DoubleClick(target.ClickX, target.ClickY);
+                return;
             }
-            catch
-            {
-                // Stale or unsupported pattern; fall back to a real click at the saved point.
-            }
-        }
 
-        NativeMethods.LeftClick(target.ClickX, target.ClickY);
+            var hit = NativeMethods.WindowFromPoint(new NativeMethods.POINT { X = target.ClickX, Y = target.ClickY });
+            if (hit == IntPtr.Zero || NativeMethods.GetAncestor(hit, NativeMethods.GA_ROOT) != target.WindowHandle)
+            {
+                return;
+            }
+
+            if (!isForeground)
+            {
+                NativeMethods.LeftClick(target.ClickX, target.ClickY);
+                return;
+            }
+
+            if (target.ControlTypeName is "Edit" or "ComboBox" or "DataItem")
+            {
+                NativeMethods.LeftClick(target.ClickX, target.ClickY);
+                return;
+            }
+
+            if (TryPatternAction(target.ClickX, target.ClickY))
+            {
+                return;
+            }
+
+            NativeMethods.LeftClick(target.ClickX, target.ClickY);
+        }
+        catch
+        {
+        }
     }
 
-    private static bool TryPatternAction(AutomationElement element)
+    private static bool TryPatternAction(int x, int y)
     {
-        if (!element.Current.IsEnabled)
+        IUIAutomation? uia = null;
+        IUIAutomationElement? element = null;
+        try
+        {
+            uia = new CUIAutomation();
+            element = uia.ElementFromPoint(new tagPOINT { x = x, y = y });
+            if (element == null || element.CurrentIsEnabled == 0)
+            {
+                return false;
+            }
+
+            var pattern = element.GetCurrentPattern(UIA_PatternIds.UIA_InvokePatternId);
+            if (pattern is IUIAutomationInvokePattern invoke)
+            {
+                invoke.Invoke();
+                return true;
+            }
+
+            pattern = element.GetCurrentPattern(UIA_PatternIds.UIA_TogglePatternId);
+            if (pattern is IUIAutomationTogglePattern toggle)
+            {
+                toggle.Toggle();
+                return true;
+            }
+
+            pattern = element.GetCurrentPattern(UIA_PatternIds.UIA_SelectionItemPatternId);
+            if (pattern is IUIAutomationSelectionItemPattern selection)
+            {
+                selection.Select();
+                return true;
+            }
+
+            pattern = element.GetCurrentPattern(UIA_PatternIds.UIA_ExpandCollapsePatternId);
+            if (pattern is IUIAutomationExpandCollapsePattern expandCollapse)
+            {
+                var state = expandCollapse.CurrentExpandCollapseState;
+                if (state == ExpandCollapseState.ExpandCollapseState_Collapsed)
+                {
+                    expandCollapse.Expand();
+                    return true;
+                }
+
+                if (state == ExpandCollapseState.ExpandCollapseState_Expanded)
+                {
+                    expandCollapse.Collapse();
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        catch
         {
             return false;
         }
-
-        object pattern;
-        if (element.TryGetCurrentPattern(InvokePattern.Pattern, out pattern))
+        finally
         {
-            ((InvokePattern)pattern).Invoke();
-            return true;
+            ComRelease.Release(element);
+            ComRelease.Release(uia);
         }
-
-        if (element.TryGetCurrentPattern(TogglePattern.Pattern, out pattern))
-        {
-            ((TogglePattern)pattern).Toggle();
-            return true;
-        }
-
-        if (element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pattern))
-        {
-            ((SelectionItemPattern)pattern).Select();
-            return true;
-        }
-
-        if (element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out pattern))
-        {
-            var expandCollapse = (ExpandCollapsePattern)pattern;
-            var state = expandCollapse.Current.ExpandCollapseState;
-            if (state == ExpandCollapseState.Collapsed)
-            {
-                expandCollapse.Expand();
-                return true;
-            }
-
-            if (state == ExpandCollapseState.Expanded)
-            {
-                expandCollapse.Collapse();
-                return true;
-            }
-        }
-
-        return false;
     }
 }

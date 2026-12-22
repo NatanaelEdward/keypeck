@@ -6,25 +6,16 @@ namespace VimiumDesktop;
 internal sealed class OverlayManager : IDisposable
 {
     private readonly List<MonitorInfo> _monitors;
-    private readonly Dictionary<IntPtr, OverlayWindow> _windows = new();
-    private bool _visible;
+    private readonly Dictionary<IntPtr, LayeredOverlay> _overlays = new();
 
     public OverlayManager()
     {
         _monitors = Monitors.Enumerate().ToList();
     }
 
-    public bool IsVisible => _visible;
-
     public MonitorInfo GetMonitorForWindow(IntPtr hwnd)
     {
         var handle = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
-        return ResolveMonitor(handle);
-    }
-
-    public MonitorInfo GetMonitorForPoint(int x, int y)
-    {
-        var handle = NativeMethods.MonitorFromPoint(new NativeMethods.POINT { X = x, Y = y }, NativeMethods.MONITOR_DEFAULTTONEAREST);
         return ResolveMonitor(handle);
     }
 
@@ -36,7 +27,8 @@ internal sealed class OverlayManager : IDisposable
     {
         var monitorsByHandle = new Dictionary<IntPtr, MonitorInfo>();
         var occupied = new Dictionary<IntPtr, List<PixelRect>>();
-        var badgesByMonitor = new Dictionary<IntPtr, List<OverlayBadge>>();
+        var visibleBadges = new Dictionary<IntPtr, List<OverlayBadge>>();
+        var unionBounds = new Dictionary<IntPtr, PixelRect>();
 
         for (var i = 0; i < targets.Count && i < labels.Count; i++)
         {
@@ -52,42 +44,48 @@ internal sealed class OverlayManager : IDisposable
             {
                 monitorsByHandle[monitor.Handle] = monitor;
                 occupied[monitor.Handle] = new List<PixelRect>();
-                badgesByMonitor[monitor.Handle] = new List<OverlayBadge>();
+                visibleBadges[monitor.Handle] = new List<OverlayBadge>();
             }
 
             var (width, height) = HintBadgeSize(label, monitor);
             var badgeRect = BadgePlacer.Place(target.Bounds, width, height, monitor.Bounds, occupied[monitor.Handle]);
             occupied[monitor.Handle].Add(badgeRect);
 
+            var badge = new OverlayBadge(label, prefix.Length, badgeRect, IsGrid: false);
             if (visibleIndices == null || visibleIndices.Contains(i))
             {
-                badgesByMonitor[monitor.Handle].Add(new OverlayBadge(label, prefix.Length, badgeRect, IsGrid: false));
+                visibleBadges[monitor.Handle].Add(badge);
+            }
+
+            if (unionBounds.TryGetValue(monitor.Handle, out var union))
+            {
+                var left = Math.Min(union.X, badgeRect.X);
+                var top = Math.Min(union.Y, badgeRect.Y);
+                var right = Math.Max(union.Right, badgeRect.Right);
+                var bottom = Math.Max(union.Bottom, badgeRect.Bottom);
+                unionBounds[monitor.Handle] = new PixelRect(left, top, right - left, bottom - top);
+            }
+            else
+            {
+                unionBounds[monitor.Handle] = badgeRect;
             }
         }
 
         var shown = new HashSet<IntPtr>();
-        foreach (var (handle, badges) in badgesByMonitor)
+        foreach (var (handle, badges) in visibleBadges)
         {
-            if (badges.Count == 0)
+            if (badges.Count == 0 || !unionBounds.TryGetValue(handle, out var bounds))
             {
-                HideWindow(handle);
                 continue;
             }
 
-            var window = GetOrCreateWindow(monitorsByHandle[handle]);
-            window.Render(badges, cells: null, dim: false);
+            var monitor = monitorsByHandle[handle];
+            var overlay = GetOrCreateOverlay(handle);
+            overlay.Render(bounds, badges, cells: null, dim: false, monitor.DpiScaleX, monitor.DpiScaleY);
             shown.Add(handle);
         }
 
-        foreach (var (handle, window) in _windows)
-        {
-            if (!shown.Contains(handle))
-            {
-                window.HideOverlay();
-            }
-        }
-
-        _visible = shown.Count > 0;
+        RemoveUnshown(shown);
     }
 
     public void ShowGrid(
@@ -96,14 +94,6 @@ internal sealed class OverlayManager : IDisposable
         string prefix,
         IReadOnlySet<int>? visibleIndices = null)
     {
-        foreach (var (handle, window) in _windows)
-        {
-            if (handle != monitor.Handle)
-            {
-                window.HideOverlay();
-            }
-        }
-
         var badges = new List<OverlayBadge>();
         for (var i = 0; i < cells.Count; i++)
         {
@@ -122,30 +112,24 @@ internal sealed class OverlayManager : IDisposable
             badges.Add(new OverlayBadge(cell.Label, prefix.Length, rect, IsGrid: true));
         }
 
-        var overlay = GetOrCreateWindow(monitor);
-        overlay.Render(badges, cells, dim: true);
-        _visible = true;
+        var overlay = GetOrCreateOverlay(monitor.Handle);
+        overlay.Render(monitor.Bounds, badges, cells, dim: true, monitor.DpiScaleX, monitor.DpiScaleY);
+        RemoveUnshown(new HashSet<IntPtr> { monitor.Handle });
     }
 
     public void HideAll()
     {
-        foreach (var window in _windows.Values)
+        foreach (var overlay in _overlays.Values)
         {
-            window.HideOverlay();
+            overlay.Dispose();
         }
 
-        _visible = false;
+        _overlays.Clear();
     }
 
     public void Dispose()
     {
         HideAll();
-        foreach (var window in _windows.Values)
-        {
-            window.Close();
-        }
-
-        _windows.Clear();
     }
 
     private MonitorInfo ResolveMonitor(IntPtr handle)
@@ -163,22 +147,37 @@ internal sealed class OverlayManager : IDisposable
         return resolved;
     }
 
-    private OverlayWindow GetOrCreateWindow(MonitorInfo monitor)
+    private LayeredOverlay GetOrCreateOverlay(IntPtr monitorHandle)
     {
-        if (!_windows.TryGetValue(monitor.Handle, out var window))
+        if (!_overlays.TryGetValue(monitorHandle, out var overlay))
         {
-            window = new OverlayWindow(monitor);
-            _windows[monitor.Handle] = window;
+            overlay = new LayeredOverlay();
+            _overlays[monitorHandle] = overlay;
         }
 
-        return window;
+        return overlay;
     }
 
-    private void HideWindow(IntPtr handle)
+    private void RemoveUnshown(HashSet<IntPtr> shown)
     {
-        if (_windows.TryGetValue(handle, out var window))
+        if (_overlays.Count == 0)
         {
-            window.HideOverlay();
+            return;
+        }
+
+        var toRemove = new List<IntPtr>();
+        foreach (var handle in _overlays.Keys)
+        {
+            if (!shown.Contains(handle))
+            {
+                toRemove.Add(handle);
+            }
+        }
+
+        foreach (var handle in toRemove)
+        {
+            _overlays[handle].Dispose();
+            _overlays.Remove(handle);
         }
     }
 

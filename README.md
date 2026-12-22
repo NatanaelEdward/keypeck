@@ -9,19 +9,40 @@ Desktop shortcuts and icons are included; activating one opens it with a double-
 ## Requirements
 
 - Windows 11
-- .NET 8 SDK (only needed to build) — this machine already has it.
+- .NET 8 Runtime (already installed). The .NET 8 SDK is only needed to build.
 
 ## Run
 
-Build and publish:
+Build and publish (single-file exe, ~1.1 MB):
 
 ```powershell
-dotnet publish src/VimiumDesktop -c Release -r win-x64 --self-contained false -o dist
+dotnet publish src/VimiumDesktop -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o dist
 ```
 
-Start `dist\VimiumDesktop.exe`. It lives in the notification area (tray) as a yellow **f**. There is no main window.
+Start `dist\VimiumDesktop.exe`. It lives in the notification area (tray) as a yellow **f**. There is no main window. Run `dist\VimiumDesktop.exe --settings` to open Settings directly.
 
 To start it automatically, put a shortcut to `VimiumDesktop.exe` in `shell:startup`.
+
+## Lightweight build
+
+The app is a plain Win32 .NET 8 tray process: no WPF, no WinForms, no WindowsDesktop framework reference, no GPU renderer.
+
+- Tray, menus, settings, and help use native Win32 (`Shell_NotifyIconW`, `TrackPopupMenuEx`, a native settings window, `MessageBoxW`).
+- Hints and grid use one Win32 layered popup per monitor (`UpdateLayeredWindow` with a 32bpp GDI+ bitmap), sized to the union of badges for hints and to the monitor only for grid; overlay windows and bitmaps are destroyed when hints close.
+- Accessibility uses raw COM `IUIAutomation` (`Interop.UIAutomationClient`) with cached properties only (`AutomationElementMode_None`) — no live element references are kept, and no `PresentationFramework`/`PresentationCore` assemblies are loaded.
+- Desktop icons are read directly from the desktop list view.
+
+Measured on this machine (1920×1080 @ 125%):
+
+| State | Before | Now |
+|---|---:|---:|
+| Idle working set / private | 59 MB / 14 MB | ~27–30 MB / ~7 MB |
+| Hints visible working set / private | 155 MB / 111 MB | ~52–55 MB / ~11 MB |
+| Grid visible working set / private | — | ~56 MB / ~11 MB |
+| After hints close | 155–170 MB / 111–131 MB | ~44–50 MB / ~11–14 MB |
+| GPU driver DLLs loaded | yes (WPF) | none |
+
+Idle memory rises to ~44 MB after the first hint because UIAutomationCore and GDI+ load on first use.
 
 ## How to use
 
@@ -90,16 +111,17 @@ Known limits:
 ```powershell
 dotnet test VimiumDesktop.sln
 dotnet build VimiumDesktop.sln -c Release
-dotnet publish src/VimiumDesktop -c Release -r win-x64 --self-contained false -o dist
+dotnet publish src/VimiumDesktop -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o dist
 ```
 
 Projects:
 
 - `src/VimiumDesktop.Core` — pure logic: labels/matcher, grid/nudge, badge placement, settings, typing/trigger policies.
-- `src/VimiumDesktop` — WPF tray app: keyboard/mouse hooks, typing guard, UIA scanner, action executor, overlays, controller, tray, settings window.
+- `src/VimiumDesktop` — native Win32 tray app: keyboard/mouse hooks, typing guard, raw COM UIA scanner, action executor, GDI+ layered overlays, controller, tray, settings window.
 - `tests/VimiumDesktop.Core.Tests` — xUnit tests for Core.
 
 Design and plan:
 
 - `docs/superpowers/specs/2026-12-22-vimium-desktop-design.md`
+- `docs/superpowers/specs/2026-12-22-lightweight-rewrite.md`
 - `docs/superpowers/plans/2026-12-22-vimium-desktop.md`
