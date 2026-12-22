@@ -5,26 +5,40 @@ namespace VimiumDesktop;
 
 internal sealed class ActionExecutor
 {
-    public Task ExecuteAsync(HintTarget target, bool isForeground) =>
+    public Task ExecuteAsync(HintTarget target, bool isForeground, bool rightClick = false) =>
         Task.Factory.StartNew(
-            () => Execute(target, isForeground),
+            () => Execute(target, isForeground, rightClick),
             CancellationToken.None,
             TaskCreationOptions.LongRunning,
             TaskScheduler.Default);
 
-    private static void Execute(HintTarget target, bool isForeground)
+    private static void Execute(HintTarget target, bool isForeground, bool rightClick)
     {
         try
         {
             if (target.ControlTypeName == "DesktopIcon")
             {
-                NativeMethods.DoubleClick(target.ClickX, target.ClickY);
+                if (rightClick)
+                {
+                    NativeMethods.RightClick(target.ClickX, target.ClickY);
+                }
+                else
+                {
+                    NativeMethods.DoubleClick(target.ClickX, target.ClickY);
+                }
+
                 return;
             }
 
             var hit = NativeMethods.WindowFromPoint(new NativeMethods.POINT { X = target.ClickX, Y = target.ClickY });
             if (hit == IntPtr.Zero || NativeMethods.GetAncestor(hit, NativeMethods.GA_ROOT) != target.WindowHandle)
             {
+                return;
+            }
+
+            if (rightClick)
+            {
+                NativeMethods.RightClick(target.ClickX, target.ClickY);
                 return;
             }
 

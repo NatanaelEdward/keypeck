@@ -235,10 +235,10 @@ internal sealed class App : IDisposable
         NativeMethods.MessageBoxW(
             _hwnd,
             "Shift+F (when not typing in a text field) or Alt+; shows hint labels on clickable things.\n\n" +
-            "Type a label to click it. Esc cancels. Backspace removes a typed character.\n\n" +
+            "Type a label to click it. Hold Shift while typing the label to right-click instead. Esc cancels. Backspace removes a typed character.\n\n" +
             "Press ; while hints are up, or when nothing is found, to switch to grid mode. " +
             "Type the cell label, nudge with arrow keys or h/j/k/l (Shift = 50 px, Alt = 1 px), " +
-            "then Enter or Space to click. Backspace returns to the grid.\n\n" +
+            "then Enter or Space to click, or press R (or Shift+Enter/Space) to right-click. Backspace returns to the grid.\n\n" +
             "Ctrl+Alt+F12 pauses or resumes hints. The tray menu also has Pause, Skip browsers, Settings, and Quit.\n\n" +
             "Web browsers are skipped by default so your Vimium extension keeps handling web pages. " +
             "Uncheck \"Skip web browsers\" in Settings to label browser controls with this app too.\n\n" +

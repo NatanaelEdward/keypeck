@@ -51,12 +51,14 @@ Idle memory rises to ~44 MB after the first hint because UIAutomationCore and GD
 | `Shift+F` | Show hints when not typing in a text field. Passes through as a capital F when a text field is focused. |
 | `Alt+;` | Always show hints (unless paused or a hint session is active). |
 | Type a label | Click/invoke the matching thing. Labels are fixed-length home-row letters like Vimium (`sadfjklewcmpgh`). |
+| Hold `Shift` + label | Right-click the matching thing instead. |
 | `Backspace` | Remove one typed character; cancels if nothing is typed. |
 | `Esc` | Cancel hints or grid. |
 | `;` | While hints are showing: switch to grid mode. |
 | Grid: type label | Move the pointer to that cell and enter nudge mode. |
 | Nudge: arrows or `h/j/k/l` | Move pointer 10 px (`Shift` = 50 px, `Alt` = 1 px). |
-| Nudge: `Enter` or `Space` | Click at the pointer. |
+| Nudge: `Enter` or `Space` | Left-click at the pointer. |
+| Nudge: `R` or `Shift+Enter`/`Shift+Space` | Right-click at the pointer. |
 | Nudge: `Backspace` | Go back to the grid. |
 | `Ctrl+Alt+F12` | Pause or resume hints. |
 | Mouse click / app switch | Cancels the current hint session. The click still reaches the app. |

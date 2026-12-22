@@ -107,7 +107,7 @@ internal static class SettingsWindow
             IdExtra);
 
         _validation = CreateStatic(string.Empty, 16, 314, 432, 20);
-        CreateStatic("Pause/resume: Ctrl+Alt+F12. Hints: type a label; Esc cancels; Backspace edits; ; switches to grid.", 16, 338, 432, 34);
+        CreateStatic("Pause/resume: Ctrl+Alt+F12. Shift+label = right-click. In nudge: R = right-click.", 16, 338, 432, 34);
         CreateControl("BUTTON", "Save", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.BS_DEFPUSHBUTTON, 270, 388, 84, 28, IdSave);
         CreateControl("BUTTON", "Cancel", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP, 362, 388, 84, 28, IdCancel);
 

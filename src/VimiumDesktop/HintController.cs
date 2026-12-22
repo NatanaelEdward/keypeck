@@ -317,7 +317,8 @@ internal sealed class HintController : IDisposable
                 ShowHintMatches();
                 return;
             case HintKeyResult.Completed:
-                CompleteHint(_matcher.CompletedIndex ?? -1);
+                var rightClick = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_SHIFT) & 0x8000) != 0;
+                CompleteHint(_matcher.CompletedIndex ?? -1, rightClick);
                 return;
         }
     }
@@ -419,6 +420,16 @@ internal sealed class HintController : IDisposable
             return;
         }
 
+        var shift = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_SHIFT) & 0x8000) != 0;
+        if (vk == 0x52 || ((vk is NativeMethods.VK_RETURN or NativeMethods.VK_SPACE) && shift))
+        {
+            var x = _nudgeX;
+            var y = _nudgeY;
+            SetInactive();
+            NativeMethods.RightClick(x, y);
+            return;
+        }
+
         if (vk is NativeMethods.VK_RETURN or NativeMethods.VK_SPACE)
         {
             var x = _nudgeX;
@@ -441,13 +452,12 @@ internal sealed class HintController : IDisposable
             return;
         }
 
-        var shift = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_SHIFT) & 0x8000) != 0;
         var alt = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_MENU) & 0x8000) != 0;
         (_nudgeX, _nudgeY) = PointerNudge.Move(_nudgeX, _nudgeY, direction.Value, shift, alt, _activeMonitor.Bounds);
         NativeMethods.SetCursorPos(_nudgeX, _nudgeY);
     }
 
-    private void CompleteHint(int index)
+    private void CompleteHint(int index, bool rightClick)
     {
         if (index < 0 || index >= _targets.Count)
         {
@@ -458,15 +468,15 @@ internal sealed class HintController : IDisposable
         var target = _targets[index];
         var isForeground = target.IsForeground;
         SetInactive();
-        _ = ExecuteAfterDelayAsync(target, isForeground);
+        _ = ExecuteAfterDelayAsync(target, isForeground, rightClick);
     }
 
-    private async Task ExecuteAfterDelayAsync(HintTarget target, bool isForeground)
+    private async Task ExecuteAfterDelayAsync(HintTarget target, bool isForeground, bool rightClick)
     {
         try
         {
             await Task.Delay(ActionDelayMilliseconds).ConfigureAwait(false);
-            await _executor.ExecuteAsync(target, isForeground).ConfigureAwait(false);
+            await _executor.ExecuteAsync(target, isForeground, rightClick).ConfigureAwait(false);
         }
         catch
         {

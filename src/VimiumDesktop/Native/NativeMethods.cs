@@ -68,6 +68,8 @@ internal static partial class NativeMethods
     public const uint INPUT_MOUSE = 0;
     public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     public const uint MOUSEEVENTF_LEFTUP = 0x0004;
+    public const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
+    public const uint MOUSEEVENTF_RIGHTUP = 0x0010;
 
     public const int SM_XVIRTUALSCREEN = 76;
     public const int SM_YVIRTUALSCREEN = 77;
@@ -389,5 +391,22 @@ internal static partial class NativeMethods
                 Thread.Sleep(60);
             }
         }
+    }
+
+    public static void RightClick(int x, int y)
+    {
+        SetCursorPos(x, y);
+        Thread.Sleep(15);
+        RightClickAtCursor();
+    }
+
+    public static void RightClickAtCursor()
+    {
+        var inputs = new INPUT[2];
+        inputs[0].type = INPUT_MOUSE;
+        inputs[0].U.mi.dwFlags = MOUSEEVENTF_RIGHTDOWN;
+        inputs[1].type = INPUT_MOUSE;
+        inputs[1].U.mi.dwFlags = MOUSEEVENTF_RIGHTUP;
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
     }
 }
