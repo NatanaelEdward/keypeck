@@ -6,10 +6,10 @@ These notes cover how the current build is put together and why.
 
 ## Shape of the app
 
-- .NET 8 WinExe targeting `net8.0-windows`. No WPF, no WinForms, and no WindowsDesktop framework reference.
-- Two NuGet packages: `Interop.UIAutomationClient` for raw UI Automation and `System.Drawing.Common` for GDI+ drawing.
+- .NET 8 WinExe targeting `net8.0-windows`, published with NativeAOT for `win-x64`. No WPF, no WinForms, no WindowsDesktop framework reference, and no .NET runtime on the user's machine.
+- One NuGet package: `System.Drawing.Common` for GDI+ drawing. UI Automation goes through hand-written vtable calls in `Native/Uia.cs`, because NativeAOT has no built-in COM support. Settings use source-generated JSON.
 - One STA UI thread owns a hidden message window, a `UiDispatcher` queue, the tray icon, overlay windows, and the settings window.
-- A dedicated keyboard hook thread watches for `Shift+F`, `Alt+;`, and `Ctrl+Alt+F12`, and captures keys while hints are active.
+- A dedicated keyboard hook thread watches for triggers, global shortcuts, and `Ctrl+Alt+F12`, and captures keys while hints are active.
 - UIA scans and click actions run on their own threads. A slow provider can't block the keyboard hook or the UI thread.
 
 ## Files
@@ -22,6 +22,7 @@ These notes cover how the current build is put together and why.
 | `MouseHook.cs` | Cancels hints when the mouse is clicked. |
 | `TypingGuard.cs` | Decides whether `Shift+F` should type a capital F instead of opening hints. |
 | `UiaScanner.cs` | Raw COM UIA scan of visible windows with cached properties. |
+| `Native/Uia.cs` | Hand-written UI Automation COM vtable calls for NativeAOT. |
 | `DesktopIconScanner.cs` | Reads desktop icons from the Explorer list view and returns click targets. |
 | `ActionExecutor.cs` | Left-click, right-click, double-click, or UIA pattern action. |
 | `HintController.cs` | State machine for scanning, hints, grid, and nudge. |
@@ -56,21 +57,21 @@ The current build uses native Win32 surfaces:
 - Overlay windows and bitmaps are destroyed when a session ends.
 - The tray icon comes from the exe's icon resource, so `System.Drawing.Common` doesn't load until the first hint.
 
-NativeAOT would shrink memory and startup further, but it needs MSVC Build Tools and the Windows SDK C++ workload, which weren't installed on the development machine. The app is structured so it can move to AOT later; settings would need source-generated JSON.
+NativeAOT is enabled in the project file. Building the native exe needs MSVC Build Tools with the C++ workload and the Windows SDK; users need neither those nor the .NET runtime. The GitHub Actions runner has the toolchain, so releases are built there. `Interop.UIAutomationClient` was replaced with hand-written vtable calls because NativeAOT has no built-in COM support, and settings use source-generated JSON.
 
 ## Measurements
 
 Taken on Windows 11, 1920×1080 at 125% scaling:
 
-| State | WPF build | Current build |
-|---|---:|---:|
-| Idle working set / private | 59 MB / 14 MB | 27 MB / 7 MB |
-| Hints visible | 155 MB / 111 MB | 52 MB / 10.5 MB |
-| Grid visible | — | 55 MB / 11 MB |
-| After closing hints | 155–170 MB / 111–131 MB | 44 MB / 10.5 MB |
-| Published size | 295 KB plus PDBs | 1.04 MiB single exe |
+| State | WPF build | Framework-dependent .NET build | NativeAOT build |
+|---|---:|---:|---:|
+| Idle working set / private | 59 MB / 14 MB | 27 MB / 7 MB | 12.7 MB / 4.1 MB |
+| Hints visible | 155 MB / 111 MB | 52 MB / 10.5 MB | 33.3 MB / 6.5 MB |
+| Grid visible | — | 55 MB / 11 MB | 34.7 MB / 6.8 MB |
+| After closing hints | 155–170 MB / 111–131 MB | 44 MB / 10.5 MB | 26.3 MB / 6.5 MB |
+| Published size | 295 KB plus PDBs | 1.04 MiB single exe | 3.33 MiB native exe |
 
-A plain .NET 8 WinExe with no UI measured 21 MB working set and 5.7 MB private on the same machine, so 27 MB idle is close to the floor without NativeAOT.
+A plain .NET 8 WinExe with no UI measured 21 MB working set and 5.7 MB private on the same machine. The NativeAOT build starts at 12.7 MB / 4.1 MB before UI Automation or GDI+ loads. Launch to keyboard hook installed averaged about 22 ms over 5 runs, against 87 ms for the framework-dependent build (process start to the first debug log line).
 
 ## Known limits
 

@@ -10,7 +10,7 @@ It's a small Win32 tray app. No WPF, no WinForms, no browser extension, and no b
 
 ## Install
 
-Download `KeyPeck.exe` from the [Releases](https://github.com/NatanaelEdward/keypeck/releases) page and run it. You need the [.NET 8 Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) installed.
+Download `KeyPeck.exe` from the [Releases](https://github.com/NatanaelEdward/keypeck/releases) page and run it. It's a native 64-bit Windows exe, so there's no .NET runtime to install.
 
 KeyPeck has no main window. Look for the yellow **f** in the notification area, or under the hidden-icons arrow on the taskbar.
 
@@ -77,21 +77,23 @@ Settings are stored in `%LOCALAPPDATA%\KeyPeck\settings.json`.
 
 ## How light it is
 
-KeyPeck is a framework-dependent .NET 8 WinExe with a native Win32 tray, settings window, and layered overlay. It does not load WPF, WinForms, or GPU driver DLLs.
+KeyPeck is a NativeAOT WinExe with a native Win32 tray, settings window, and layered overlay. It doesn't need the .NET runtime and doesn't load WPF, WinForms, or GPU driver DLLs.
 
 Measured on a 1920×1080 display at 125% scaling:
 
-| State | Earlier WPF build | Current build |
+| State | Framework-dependent .NET build | NativeAOT build |
 |---|---:|---:|
-| Idle working set / private | 59 MB / 14 MB | 27 MB / 7 MB |
-| Hints visible | 155 MB / 111 MB | 52 MB / 10.5 MB |
-| Grid visible | — | 55 MB / 11 MB |
-| After closing hints | 155–170 MB / 111–131 MB | 44 MB / 10.5 MB |
-| Published size | 295 KB plus PDBs | 1.04 MiB single exe |
+| Idle working set / private | 27 MB / 7 MB | 12.7 MB / 4.1 MB |
+| Hints visible | 52 MB / 10.5 MB | 33.3 MB / 6.5 MB |
+| Grid visible | 55 MB / 11 MB | 34.7 MB / 6.8 MB |
+| After closing hints | 44 MB / 10.5 MB | 26.3 MB / 6.5 MB |
+| Published size | 1.04 MiB single exe | 3.33 MiB native exe |
 
-UIAutomationCore and GDI+ load the first time you open hints, so idle memory sits near 44 MB after that. Hint overlays are sized to the labels on screen and destroyed when the session closes. Grid mode uses a full-monitor bitmap.
+The exe is bigger because the runtime is inside it. Launch to keyboard hook ready averaged about 22 ms, down from 87 ms.
 
-Accessibility goes through raw COM `IUIAutomation` with cached properties only. KeyPeck keeps no live element references between scans.
+UIAutomationCore and GDI+ load the first time you open hints, so memory stays higher after that. Hint overlays are sized to the labels on screen and destroyed when the session closes. Grid mode uses a full-monitor bitmap.
+
+Accessibility goes through raw COM `IUIAutomation` with cached properties only, using hand-written vtable calls. KeyPeck keeps no live element references between scans.
 
 ## Limits
 
@@ -109,8 +111,10 @@ Accessibility goes through raw COM `IUIAutomation` with cached properties only. 
 ```powershell
 dotnet test KeyPeck.sln
 dotnet build KeyPeck.sln -c Release
-dotnet publish src/KeyPeck/KeyPeck.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o dist
+dotnet publish src/KeyPeck/KeyPeck.csproj -c Release -r win-x64 --self-contained true -o dist
 ```
+
+Publishing uses NativeAOT, which needs the Visual Studio C++ build tools and the Windows SDK on the build machine. The GitHub Actions runner already has them. Running tests and regular builds doesn't need them, and people using the exe don't need them or the .NET runtime.
 
 Projects:
 
