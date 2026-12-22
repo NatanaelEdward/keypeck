@@ -168,11 +168,11 @@ internal sealed class KeyboardHook : IDisposable
         return hook.Handle(wParam, lParam);
     }
 
-    private IntPtr Handle(IntPtr wParam, IntPtr lParam)
+    private unsafe IntPtr Handle(IntPtr wParam, IntPtr lParam)
     {
         try
         {
-            var info = Marshal.PtrToStructure<NativeMethods.KBDLLHOOKSTRUCT>(lParam);
+            var info = *(NativeMethods.KBDLLHOOKSTRUCT*)lParam;
             if (info.dwExtraInfo == NativeMethods.SyntheticExtraInfo)
             {
                 return PassThrough(wParam, lParam);
@@ -227,9 +227,9 @@ internal sealed class KeyboardHook : IDisposable
                 return PassThrough(wParam, lParam);
             }
 
+            _suppressed.Add(vk);
             if (!isRepeat)
             {
-                _suppressed.Add(vk);
                 try
                 {
                     OverlayKeyDown?.Invoke(vk, ShiftDown, AltDown);
@@ -251,25 +251,55 @@ internal sealed class KeyboardHook : IDisposable
                 return Suppress();
             }
 
+            var sameForeground = _pendingGForeground != IntPtr.Zero
+                && NativeMethods.GetForegroundWindow() == _pendingGForeground;
             if (!isRepeat && vk == VkI && !ShiftDown && !CtrlDown && !AltDown && !WinDown && !paused)
             {
-                ClearPendingG();
-                _latchedVk = vk;
-                _suppressed.Add(vk);
-                if (DebugLog.Enabled)
+                if (sameForeground && ShouldPassShortcutKeys?.Invoke() != true)
                 {
-                    DebugLog.Write("shortcut focusInput");
+                    ClearPendingG();
+                    _latchedVk = vk;
+                    _suppressed.Add(vk);
+                    if (DebugLog.Enabled)
+                    {
+                        DebugLog.Write("shortcut focusInput");
+                    }
+
+                    Raise(FocusInput);
+                    return Suppress();
                 }
 
-                Raise(FocusInput);
-                return Suppress();
+                ClearPendingG();
+                if (sameForeground)
+                {
+                    NativeMethods.ReplayKey((ushort)VkG);
+                    if (DebugLog.Enabled)
+                    {
+                        DebugLog.Write("pending g replayed");
+                    }
+                }
+                else if (DebugLog.Enabled)
+                {
+                    DebugLog.Write("pending g dropped after foreground change");
+                }
             }
-
-            ClearPendingG();
-            NativeMethods.ReplayKey((ushort)VkG);
-            if (DebugLog.Enabled)
+            else
             {
-                DebugLog.Write("pending g replayed");
+                var pauseHotkey = vk == NativeMethods.VK_F12
+                    && TriggerPolicy.IsPauseHotkey(vk, ShiftDown, CtrlDown, AltDown, WinDown, isRepeat);
+                ClearPendingG();
+                if (sameForeground && !pauseHotkey)
+                {
+                    NativeMethods.ReplayKey((ushort)VkG);
+                    if (DebugLog.Enabled)
+                    {
+                        DebugLog.Write("pending g replayed");
+                    }
+                }
+                else if (DebugLog.Enabled)
+                {
+                    DebugLog.Write(pauseHotkey ? "pending g dropped for pause" : "pending g dropped after foreground change");
+                }
             }
         }
 

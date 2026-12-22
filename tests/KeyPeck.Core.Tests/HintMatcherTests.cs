@@ -130,4 +130,27 @@ public class HintMatcherTests
     {
         Assert.Throws<ArgumentException>(() => new HintMatcher(Array.Empty<string>()));
     }
+
+    [Fact]
+    public void Type_ThreeCharacterLabel_UpdatesTwiceThenCompletes()
+    {
+        var matcher = new HintMatcher(new[] { "sss", "ssa", "sas" });
+
+        Assert.Equal(HintKeyResult.Updated, matcher.Type('s'));
+        Assert.Equal(new[] { 0, 1, 2 }, matcher.VisibleIndices);
+        Assert.Equal(HintKeyResult.Updated, matcher.Type('s'));
+        Assert.Equal(new[] { 0, 1 }, matcher.VisibleIndices);
+        Assert.Equal(HintKeyResult.Completed, matcher.Type('a'));
+        Assert.Equal(1, matcher.CompletedIndex);
+    }
+
+    [Fact]
+    public void Type_ThreeCharacterWrongLastChar_NoMatch()
+    {
+        var matcher = new HintMatcher(new[] { "sss", "ssa" });
+        matcher.Type('s');
+        matcher.Type('s');
+        Assert.Equal(HintKeyResult.NoMatch, matcher.Type('d'));
+        Assert.Null(matcher.CompletedIndex);
+    }
 }

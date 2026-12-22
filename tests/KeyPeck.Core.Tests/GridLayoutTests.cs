@@ -170,4 +170,37 @@ public class GridLayoutTests
         Assert.Equal((105, 99), PointerNudge.Move(105, 95, NudgeDirection.Down, true, false, bounds));
         Assert.Equal((11, 20), PointerNudge.Move(10, 20, NudgeDirection.Right, false, true, bounds));
     }
+
+    [Fact]
+    public void Create_NegativeYOrigin_TilesWithoutGaps()
+    {
+        var bounds = new PixelRect(-1920, -1080, 1920, 1080);
+        var cells = GridLayout.Create(bounds);
+        var cols = cells.Max(c => c.Column) + 1;
+        var rows = cells.Max(c => c.Row) + 1;
+        var byPosition = cells.ToDictionary(c => (c.Column, c.Row));
+
+        Assert.Equal(bounds.X, byPosition[(0, 0)].Bounds.X);
+        Assert.Equal(bounds.Y, byPosition[(0, 0)].Bounds.Y);
+        Assert.Equal(bounds.Right, byPosition[(cols - 1, 0)].Bounds.Right);
+        Assert.Equal(bounds.Bottom, byPosition[(0, rows - 1)].Bounds.Bottom);
+
+        for (var row = 0; row < rows; row++)
+        {
+            for (var col = 0; col < cols; col++)
+            {
+                var cell = byPosition[(col, row)].Bounds;
+                Assert.True(cell.Width > 0 && cell.Height > 0);
+                if (col + 1 < cols)
+                {
+                    Assert.Equal(cell.Right, byPosition[(col + 1, row)].Bounds.X);
+                }
+
+                if (row + 1 < rows)
+                {
+                    Assert.Equal(cell.Bottom, byPosition[(col, row + 1)].Bounds.Y);
+                }
+            }
+        }
+    }
 }

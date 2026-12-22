@@ -152,6 +152,28 @@ public class SettingsTests : IDisposable
     }
 
     [Fact]
+    public void ShouldSkipProcess_InPlaceListMutation_IsHonored()
+    {
+        var settings = new AppSettings { SkipBrowsers = false };
+        Assert.False(settings.ShouldSkipProcess("notepad"));
+        settings.ExtraSkippedProcesses.Add(" Notepad.exe ");
+        Assert.True(settings.ShouldSkipProcess("notepad"));
+        settings.ExtraSkippedProcesses[0] = "calc";
+        Assert.False(settings.ShouldSkipProcess("notepad"));
+        Assert.True(settings.ShouldSkipProcess("calc"));
+    }
+
+    [Fact]
+    public void Save_BothTriggersDisabled_NormalizesShiftFOn()
+    {
+        var store = new SettingsStore(SettingsPath);
+        store.Save(new AppSettings { UseShiftF = false, UseAltSemicolon = false });
+        var loaded = store.Load();
+        Assert.True(loaded.UseShiftF);
+        Assert.False(loaded.UseAltSemicolon);
+    }
+
+    [Fact]
     public void GetDefaultPath_EndsWithAppFolderAndSettingsJson()
     {
         var path = SettingsStore.GetDefaultPath();

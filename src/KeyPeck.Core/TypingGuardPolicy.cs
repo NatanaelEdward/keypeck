@@ -67,6 +67,11 @@ public static class TypingGuardPolicy
             return true;
         }
 
+        if (snapshot.Kind == FocusKind.DataItem)
+        {
+            return false;
+        }
+
         if (snapshot.Kind == FocusKind.Document && snapshot.EditableDocument)
         {
             return true;

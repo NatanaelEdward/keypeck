@@ -7,7 +7,6 @@ namespace KeyPeck;
 
 internal sealed class TypingGuard : IDisposable
 {
-    private const long RefreshAfterMilliseconds = 1500;
     private const long HangAbandonMilliseconds = 2000;
     private const int MaxAbandonedWorkers = 2;
 
@@ -21,7 +20,6 @@ internal sealed class TypingGuard : IDisposable
 
     public TypingGuard(Func<AppSettings> getSettings)
     {
-        _monitor = new FocusMonitor(getSettings);
         _winEventProc = OnWinEvent;
         _focusHook = NativeMethods.SetWinEventHook(
             NativeMethods.EVENT_OBJECT_FOCUS,
@@ -39,6 +37,7 @@ internal sealed class TypingGuard : IDisposable
             0,
             0,
             NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
+        _monitor = new FocusMonitor(getSettings, _focusHook != IntPtr.Zero && _foregroundHook != IntPtr.Zero);
         if (DebugLog.Enabled)
         {
             DebugLog.Write($"TypingGuard hooks focus={_focusHook} foreground={_foregroundHook}");
@@ -90,8 +89,17 @@ internal sealed class TypingGuard : IDisposable
             return snapshot.SkipProcess;
         }
 
+        // Stale or unknown focus state: pass the shortcut through instead of scrolling a skipped app.
         _monitor.RequestRefresh();
-        return false;
+        return true;
+    }
+
+    public void Refresh()
+    {
+        if (!_disposed)
+        {
+            _monitor.NotifyChanged();
+        }
     }
 
     public bool ShouldPassShortcut()
@@ -115,6 +123,13 @@ internal sealed class TypingGuard : IDisposable
             return true;
         }
 
+        if (snapshot.Foreground == foreground
+            && snapshot.Version == _monitor.Version
+            && snapshot.SkipProcess)
+        {
+            return true;
+        }
+
         var focusHwnd = GetFocusHwnd(threadId);
         if (snapshot.Foreground != foreground
             || snapshot.FocusHwnd != focusHwnd
@@ -125,7 +140,8 @@ internal sealed class TypingGuard : IDisposable
             return true;
         }
 
-        if (Environment.TickCount64 - snapshot.Ticks > RefreshAfterMilliseconds)
+        if (_monitor.RefreshIntervalMs > 0
+            && Environment.TickCount64 - snapshot.Ticks > _monitor.RefreshIntervalMs)
         {
             _monitor.RequestRefresh();
         }
@@ -152,6 +168,7 @@ internal sealed class TypingGuard : IDisposable
         var snapshot = _monitor.Snapshot;
         if (snapshot == null || snapshot.Foreground != foreground || snapshot.Version != _monitor.Version)
         {
+            _monitor.RequestRefresh();
             return;
         }
 
@@ -260,6 +277,7 @@ internal sealed class TypingGuard : IDisposable
     private sealed class FocusMonitor : IDisposable
     {
         private readonly Func<AppSettings> _getSettings;
+        private readonly long _refreshIntervalMs;
         private readonly object _lifecycleLock = new();
         private readonly AutoResetEvent _wake = new(false);
         private readonly List<Worker> _abandoned = new();
@@ -271,15 +289,19 @@ internal sealed class TypingGuard : IDisposable
         private int _blurRequested;
         private int _disposed;
 
-        public FocusMonitor(Func<AppSettings> getSettings)
+        public FocusMonitor(Func<AppSettings> getSettings, bool eventsAvailable)
         {
             _getSettings = getSettings;
+            _refreshIntervalMs = eventsAvailable ? 0 : 1500;
             _worker = new Worker(this);
+            _wake.Set();
         }
 
         public FocusState? Snapshot => Volatile.Read(ref _snapshot);
 
         public long Version => Volatile.Read(ref _version);
+
+        public long RefreshIntervalMs => _refreshIntervalMs;
 
         public void NotifyChanged()
         {
@@ -360,7 +382,7 @@ internal sealed class TypingGuard : IDisposable
         private void EnsureWorker()
         {
             var worker = Volatile.Read(ref _worker);
-            if (worker != null && !worker.IsHung())
+            if (worker != null && worker.IsAlive && !worker.IsHung())
             {
                 return;
             }
@@ -373,22 +395,32 @@ internal sealed class TypingGuard : IDisposable
                 }
 
                 worker = _worker;
-                if (worker != null && !worker.IsHung())
+                if (worker != null && worker.IsAlive && !worker.IsHung())
                 {
                     return;
                 }
 
+                _abandoned.RemoveAll(static item => !item.IsAlive);
                 if (worker != null)
                 {
-                    _abandoned.RemoveAll(static item => !item.IsAlive);
-                    if (_abandoned.Count >= MaxAbandonedWorkers)
+                    worker.Abandon();
+                    if (worker.IsAlive)
                     {
-                        return;
+                        if (_abandoned.Count >= MaxAbandonedWorkers)
+                        {
+                            _worker = null;
+                            return;
+                        }
+
+                        _abandoned.Add(worker);
                     }
 
-                    _abandoned.Add(worker);
-                    worker.Abandon();
                     _worker = null;
+                }
+
+                if (_abandoned.Count >= MaxAbandonedWorkers)
+                {
+                    return;
                 }
 
                 Volatile.Write(ref _worker, new Worker(this));
@@ -486,6 +518,9 @@ internal sealed class TypingGuard : IDisposable
                     {
                         return;
                     }
+
+                    // Let a burst of focus events settle before probing again.
+                    Thread.Sleep(10);
                 }
             }
 
@@ -504,6 +539,7 @@ internal sealed class TypingGuard : IDisposable
                     return new FocusState(foreground, IntPtr.Zero, version, now, true, true, false, FocusKind.Unknown);
                 }
 
+                var focusHwnd = GetFocusHwnd(threadId);
                 var processName = ProcessNames.GetName((int)pid);
                 if (_monitor._getSettings().ShouldSkipProcess(processName))
                 {
@@ -512,10 +548,9 @@ internal sealed class TypingGuard : IDisposable
                         DebugLog.Write($"TypingGuard skip process={processName}");
                     }
 
-                    return new FocusState(foreground, IntPtr.Zero, version, now, true, true, false, FocusKind.Unknown);
+                    return new FocusState(foreground, focusHwnd, version, now, true, true, false, FocusKind.Unknown);
                 }
 
-                var focusHwnd = GetFocusHwnd(threadId);
                 var legacyClass = GetLegacyFocusClass(focusHwnd);
                 if (TypingGuardPolicy.IsLegacyEditClass(legacyClass))
                 {
@@ -588,6 +623,8 @@ internal sealed class TypingGuard : IDisposable
 
                 try
                 {
+                    // Let the app process Escape first; if it moved focus itself, skip the blur.
+                    Thread.Sleep(20);
                     if (NativeMethods.GetForegroundWindow() != foreground)
                     {
                         return;
@@ -691,8 +728,6 @@ internal sealed class TypingGuard : IDisposable
             {
                 target = IntPtr.Zero;
                 var conditions = new List<IntPtr>();
-                IntPtr cache = IntPtr.Zero;
-                IntPtr elements = IntPtr.Zero;
                 try
                 {
                     var focusable = AddCondition(
@@ -701,64 +736,67 @@ internal sealed class TypingGuard : IDisposable
                     var enabled = AddCondition(
                         conditions,
                         _uia.CreatePropertyCondition(UIA_PropertyIds.UIA_IsEnabledPropertyId, true));
-                    var condition = AddCondition(conditions, _uia.CreateAndCondition(focusable, enabled));
-                    cache = _uia.CreateCacheRequest();
-                    if (cache == IntPtr.Zero)
+                    var onscreen = AddCondition(
+                        conditions,
+                        _uia.CreatePropertyCondition(UIA_PropertyIds.UIA_IsOffscreenPropertyId, false));
+                    if (focusable == IntPtr.Zero || enabled == IntPtr.Zero || onscreen == IntPtr.Zero)
                     {
                         return false;
                     }
 
-                    UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_ControlTypePropertyId);
-                    UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_IsOffscreenPropertyId);
-                    UiaClient.CacheSetElementMode(cache, AutomationElementMode.AutomationElementMode_Full);
-                    elements = UiaClient.FindAllBuildCache(root, TreeScope.TreeScope_Descendants, condition, cache);
-                    if (elements == IntPtr.Zero)
+                    var focusableEnabled = AddCondition(conditions, _uia.CreateAndCondition(focusable, enabled));
+                    var baseCondition = AddCondition(conditions, _uia.CreateAndCondition(focusableEnabled, onscreen));
+                    if (baseCondition == IntPtr.Zero)
                     {
                         return false;
                     }
 
-                    var count = UiaClient.GetArrayLength(elements);
-                    var candidates = new List<FocusCandidate>(count);
-                    for (var i = 0; i < count; i++)
+                    foreach (var typeId in FocusBlurPolicy.TargetTypeOrder)
                     {
-                        var element = UiaClient.GetArrayElement(elements, i);
-                        if (element == IntPtr.Zero)
-                        {
-                            candidates.Add(new FocusCandidate(0, true));
-                            continue;
-                        }
-
+                        IntPtr typeCondition = IntPtr.Zero;
+                        IntPtr condition = IntPtr.Zero;
+                        IntPtr candidate = IntPtr.Zero;
                         try
                         {
-                            if (_uia.CompareElements(focused, element))
+                            typeCondition = _uia.CreatePropertyCondition(UIA_PropertyIds.UIA_ControlTypePropertyId, typeId);
+                            if (typeCondition == IntPtr.Zero)
                             {
-                                candidates.Add(new FocusCandidate(0, true));
                                 continue;
                             }
 
-                            candidates.Add(new FocusCandidate(
-                                UiaClient.GetCachedControlType(element),
-                                UiaClient.GetCachedIsOffscreen(element) != 0));
+                            condition = _uia.CreateAndCondition(baseCondition, typeCondition);
+                            if (condition == IntPtr.Zero)
+                            {
+                                continue;
+                            }
+
+                            candidate = UiaClient.FindFirst(root, TreeScope.TreeScope_Descendants, condition);
+                            if (candidate == IntPtr.Zero)
+                            {
+                                continue;
+                            }
+
+                            if (_uia.CompareElements(focused, candidate))
+                            {
+                                continue;
+                            }
+
+                            target = candidate;
+                            candidate = IntPtr.Zero;
+                            return true;
                         }
                         finally
                         {
-                            ComRelease.Release(element);
+                            ComRelease.Release(candidate);
+                            ComRelease.Release(condition);
+                            ComRelease.Release(typeCondition);
                         }
                     }
 
-                    var index = FocusBlurPolicy.ChooseTarget(candidates);
-                    if (index < 0)
-                    {
-                        return false;
-                    }
-
-                    target = UiaClient.GetArrayElement(elements, index);
-                    return target != IntPtr.Zero;
+                    return false;
                 }
                 finally
                 {
-                    ComRelease.Release(elements);
-                    ComRelease.Release(cache);
                     foreach (var item in conditions)
                     {
                         ComRelease.Release(item);

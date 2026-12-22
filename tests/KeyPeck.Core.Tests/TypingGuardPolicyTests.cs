@@ -98,12 +98,31 @@ public class TypingGuardPolicyTests
     [InlineData(FocusKind.Document, null, true, true)]
     [InlineData(FocusKind.Document, null, false, false)]
     [InlineData(FocusKind.Other, "RichEditD2DPT", false, true)]
+    [InlineData(FocusKind.Unknown, "RichEditD2DPT", false, true)]
     [InlineData(FocusKind.DataItem, null, false, false)]
+    [InlineData(FocusKind.DataItem, "RichEditD2DPT", false, false)]
     [InlineData(FocusKind.Unknown, null, false, false)]
     [InlineData(FocusKind.Button, null, false, false)]
     public void IsEditableText_OnlyTextEntryFocus(FocusKind kind, string? legacyClass, bool editableDocument, bool expected)
     {
         var snapshot = new FocusSnapshot(kind, legacyClass, EditableDocument: editableDocument);
         Assert.Equal(expected, TypingGuardPolicy.IsEditableText(snapshot));
+    }
+
+    [Fact]
+    public void IsEditableText_TimedOut_IsFalse()
+    {
+        Assert.False(TypingGuardPolicy.IsEditableText(new FocusSnapshot(FocusKind.Edit, null, TimedOut: true)));
+        Assert.False(TypingGuardPolicy.IsEditableText(new FocusSnapshot(FocusKind.Document, null, TimedOut: true, EditableDocument: true)));
+    }
+
+    [Theory]
+    [InlineData(" Edit ")]
+    [InlineData("RICHEDITD2DPT")]
+    [InlineData("richedit60w")]
+    [InlineData("_wwg")]
+    public void IsLegacyEditClass_TrimsAndIgnoresCase(string className)
+    {
+        Assert.True(TypingGuardPolicy.IsLegacyEditClass(className));
     }
 }

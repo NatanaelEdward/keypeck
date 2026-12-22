@@ -91,6 +91,7 @@ internal sealed class UiaScanner
             {
                 var conditions = new List<IntPtr>();
                 IntPtr cache = IntPtr.Zero;
+                IntPtr explorerCache = IntPtr.Zero;
                 try
                 {
                     var controlCondition = AddCondition(conditions, uia.CreatePropertyCondition(UIA_PropertyIds.UIA_IsControlElementPropertyId, true));
@@ -112,6 +113,11 @@ internal sealed class UiaScanner
                     }
 
                     var targetCondition = AddCondition(conditions, uia.CreateAndCondition(controlCondition, typeCondition));
+                    if (targetCondition == IntPtr.Zero)
+                    {
+                        throw new InvalidOperationException("Could not create the UI Automation target condition.");
+                    }
+
                     cache = uia.CreateCacheRequest();
                     if (cache == IntPtr.Zero)
                     {
@@ -132,6 +138,12 @@ internal sealed class UiaScanner
                             break;
                         }
 
+                        var isExplorer = window.ClassName is "CabinetWClass" or "ExploreWClass";
+                        if (isExplorer && explorerCache == IntPtr.Zero)
+                        {
+                            explorerCache = CreateExplorerCache(uia);
+                        }
+
                         IntPtr root = IntPtr.Zero;
                         IntPtr elements = IntPtr.Zero;
                         try
@@ -142,7 +154,11 @@ internal sealed class UiaScanner
                                 continue;
                             }
 
-                            elements = UiaClient.FindAllBuildCache(root, TreeScope.TreeScope_Descendants, targetCondition, cache);
+                            elements = UiaClient.FindAllBuildCache(
+                                root,
+                                TreeScope.TreeScope_Descendants,
+                                targetCondition,
+                                isExplorer && explorerCache != IntPtr.Zero ? explorerCache : cache);
                             if (elements == IntPtr.Zero)
                             {
                                 continue;
@@ -169,6 +185,17 @@ internal sealed class UiaScanner
                                         || UiaClient.GetCachedIsEnabled(element) == 0
                                         || UiaClient.GetCachedIsOffscreen(element) != 0)
                                     {
+                                        continue;
+                                    }
+
+                                    if (isExplorer
+                                        && TargetPolicy.IsExplorerPropertyCell(
+                                            window.ClassName,
+                                            UiaClient.GetCachedControlType(element),
+                                            UiaClient.GetCachedClassName(element)))
+                                    {
+                                        // Explorer's per-column property cells are children of the row item;
+                                        // hinting them would single-click/select instead of opening the item.
                                         continue;
                                     }
 
@@ -245,6 +272,7 @@ internal sealed class UiaScanner
                 finally
                 {
                     ComRelease.Release(cache);
+                    ComRelease.Release(explorerCache);
                     foreach (var condition in conditions)
                     {
                         ComRelease.Release(condition);
@@ -273,6 +301,31 @@ internal sealed class UiaScanner
 
         targets.AddRange(taskbarTargets);
         return targets;
+    }
+
+    private static IntPtr CreateExplorerCache(UiaClient uia)
+    {
+        var cache = uia.CreateCacheRequest();
+        if (cache == IntPtr.Zero)
+        {
+            return IntPtr.Zero;
+        }
+
+        try
+        {
+            UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_ControlTypePropertyId);
+            UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_BoundingRectanglePropertyId);
+            UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_IsEnabledPropertyId);
+            UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_IsOffscreenPropertyId);
+            UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_ClassNamePropertyId);
+            UiaClient.CacheSetElementMode(cache, AutomationElementMode.AutomationElementMode_None);
+            return cache;
+        }
+        catch
+        {
+            ComRelease.Release(cache);
+            return IntPtr.Zero;
+        }
     }
 
     private static IntPtr AddCondition(List<IntPtr> conditions, IntPtr condition)

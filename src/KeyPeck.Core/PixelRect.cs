@@ -9,7 +9,14 @@ public readonly record struct PixelRect(int X, int Y, int Width, int Height)
     public bool Contains(int x, int y) => x >= X && x < Right && y >= Y && y < Bottom;
 
     public bool Intersects(PixelRect other) =>
-        X < other.Right && other.X < Right && Y < other.Bottom && other.Y < Bottom;
+        Width > 0
+        && Height > 0
+        && other.Width > 0
+        && other.Height > 0
+        && X < other.Right
+        && other.X < Right
+        && Y < other.Bottom
+        && other.Y < Bottom;
 
     public PixelRect Intersect(PixelRect other)
     {

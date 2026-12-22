@@ -16,7 +16,7 @@ internal static class ProcessNames
         }
 
         var now = Environment.TickCount64;
-        if (Cache.TryGetValue(pid, out var entry) && now - entry.Ticks < 2000)
+        if (Cache.TryGetValue(pid, out var entry) && now - entry.Ticks < 30000)
         {
             return entry.Name;
         }

@@ -91,4 +91,18 @@ public class FocusBlurPolicyTests
 
         Assert.Equal(2, FocusBlurPolicy.ChooseTarget(candidates));
     }
+
+    [Fact]
+    public void TargetTypeOrder_StartsWithPreferredContainersAndExcludesTextEntry()
+    {
+        Assert.Equal(Group, FocusBlurPolicy.TargetTypeOrder[0]);
+        Assert.Equal(Pane, FocusBlurPolicy.TargetTypeOrder[1]);
+        Assert.Equal(TabItem, FocusBlurPolicy.TargetTypeOrder[2]);
+        Assert.DoesNotContain(Edit, FocusBlurPolicy.TargetTypeOrder);
+        Assert.DoesNotContain(ComboBox, FocusBlurPolicy.TargetTypeOrder);
+        Assert.DoesNotContain(DataItem, FocusBlurPolicy.TargetTypeOrder);
+        Assert.DoesNotContain(Document, FocusBlurPolicy.TargetTypeOrder);
+        Assert.Contains(Button, FocusBlurPolicy.TargetTypeOrder);
+        Assert.Equal(FocusBlurPolicy.TargetTypeOrder.Length, FocusBlurPolicy.TargetTypeOrder.Distinct().Count());
+    }
 }

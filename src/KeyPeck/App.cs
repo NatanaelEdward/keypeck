@@ -228,7 +228,10 @@ internal sealed class App : IDisposable
         {
             _settings.SkipBrowsers = previous;
             _tray?.SetSkipBrowsers(previous);
+            return;
         }
+
+        _typingGuard?.Refresh();
     }
 
     private void OpenSettings()
@@ -245,6 +248,7 @@ internal sealed class App : IDisposable
 
                 _settings = updated;
                 _tray?.SetSkipBrowsers(updated.SkipBrowsers);
+                _typingGuard?.Refresh();
                 return true;
             },
             static () => { });

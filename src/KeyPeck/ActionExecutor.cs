@@ -6,13 +6,16 @@ namespace KeyPeck;
 internal sealed class ActionExecutor
 {
     private const int CursorRestoreDelayMs = 250;
+    private const int ModifierReleaseTimeoutMs = 800;
     private readonly object _scrollLock = new();
+    private readonly Queue<(bool Down, bool Center)> _scrollQueue = new();
+    private readonly AutoResetEvent _scrollSignal = new(false);
+    private Thread? _scrollThread;
     private bool _cursorParked;
     private IntPtr _parkedForeground;
     private NativeMethods.POINT _originalCursor;
     private NativeMethods.POINT _parkedCursor;
     private long _lastScrollTicks;
-    private int _parkGeneration;
 
     public Task ExecuteAsync(HintTarget target, bool isForeground, bool rightClick = false, bool singleClick = false) =>
         Task.Factory.StartNew(
@@ -21,103 +24,162 @@ internal sealed class ActionExecutor
             TaskCreationOptions.LongRunning,
             TaskScheduler.Default);
 
+    public Task ClickAtAsync(int x, int y, bool rightClick) =>
+        Task.Factory.StartNew(
+            () =>
+            {
+                try
+                {
+                    if (!WaitForModifiersReleased())
+                    {
+                        if (DebugLog.Enabled)
+                        {
+                            DebugLog.Write("ClickAt aborted: modifier still held");
+                        }
+
+                        return;
+                    }
+
+                    if (rightClick)
+                    {
+                        NativeMethods.RightClick(x, y);
+                    }
+                    else
+                    {
+                        NativeMethods.LeftClick(x, y);
+                    }
+                }
+                catch
+                {
+                }
+            },
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
+
+    // Queue scroll notches so cursor parking and its settle delay never block the UI or hook thread.
     public void Scroll(bool down, bool center = false)
     {
         lock (_scrollLock)
         {
-            try
+            _scrollQueue.Enqueue((down, center));
+            if (_scrollThread == null)
             {
-                var foreground = NativeMethods.GetForegroundWindow();
-                if (foreground == IntPtr.Zero)
+                _scrollThread = new Thread(ScrollThreadMain)
                 {
-                    return;
-                }
-
-                NativeMethods.GetCursorPos(out var cursor);
-                if (_cursorParked && (cursor.X != _parkedCursor.X || cursor.Y != _parkedCursor.Y))
-                {
-                    _cursorParked = false;
-                }
-                else if (_cursorParked && foreground != _parkedForeground)
-                {
-                    NativeMethods.SetCursorPos(_originalCursor.X, _originalCursor.Y);
-                    NativeMethods.GetCursorPos(out cursor);
-                    _cursorParked = false;
-                }
-
-                if (NativeMethods.GetWindowRect(foreground, out var rect))
-                {
-                    var inside = cursor.X >= rect.Left && cursor.X < rect.Right && cursor.Y >= rect.Top && cursor.Y < rect.Bottom;
-                    if (center || !inside)
-                    {
-                        if (!_cursorParked)
-                        {
-                            var parked = new NativeMethods.POINT
-                            {
-                                X = rect.Left + (rect.Right - rect.Left) / 2,
-                                Y = rect.Top + (rect.Bottom - rect.Top) / 2,
-                            };
-                            ParkCursor(foreground, cursor, parked);
-                            NativeMethods.SetCursorPos(parked.X, parked.Y);
-                            Thread.Sleep(20);
-                        }
-                    }
-                }
-
-                if (_cursorParked)
-                {
-                    _lastScrollTicks = Environment.TickCount64;
-                }
-
-                NativeMethods.MouseWheel(down ? -120 : 120);
-            }
-            catch
-            {
+                    IsBackground = true,
+                    Name = "KeyPeck Scroll",
+                };
+                _scrollThread.Start();
             }
         }
+
+        _scrollSignal.Set();
     }
 
-    private void ParkCursor(IntPtr foreground, NativeMethods.POINT original, NativeMethods.POINT parked)
-    {
-        _cursorParked = true;
-        _parkedForeground = foreground;
-        _originalCursor = original;
-        _parkedCursor = parked;
-        _lastScrollTicks = Environment.TickCount64;
-        var generation = ++_parkGeneration;
-        _ = Task.Run(() => RestoreCursorWhenIdle(generation));
-    }
-
-    private void RestoreCursorWhenIdle(int generation)
+    private void ScrollThreadMain()
     {
         while (true)
         {
-            int wait;
+            (bool Down, bool Center)? request = null;
             lock (_scrollLock)
             {
-                if (!_cursorParked || generation != _parkGeneration)
+                if (_scrollQueue.Count > 0)
                 {
-                    return;
+                    request = _scrollQueue.Dequeue();
                 }
+            }
 
+            if (request.HasValue)
+            {
+                ScrollCore(request.Value.Down, request.Value.Center);
+                continue;
+            }
+
+            if (_cursorParked)
+            {
                 var remaining = CursorRestoreDelayMs - (Environment.TickCount64 - _lastScrollTicks);
                 if (remaining <= 0)
                 {
-                    NativeMethods.GetCursorPos(out var current);
-                    if (current.X == _parkedCursor.X && current.Y == _parkedCursor.Y)
-                    {
-                        NativeMethods.SetCursorPos(_originalCursor.X, _originalCursor.Y);
-                    }
-
-                    _cursorParked = false;
-                    return;
+                    RestoreParkedCursor();
+                    continue;
                 }
 
-                wait = (int)Math.Min(remaining, 50);
+                _scrollSignal.WaitOne((int)Math.Min(remaining, 50));
+            }
+            else
+            {
+                _scrollSignal.WaitOne();
+            }
+        }
+    }
+
+    private void ScrollCore(bool down, bool center)
+    {
+        try
+        {
+            var foreground = NativeMethods.GetForegroundWindow();
+            if (foreground == IntPtr.Zero)
+            {
+                return;
             }
 
-            Thread.Sleep(wait);
+            NativeMethods.GetCursorPos(out var cursor);
+            if (_cursorParked && (cursor.X != _parkedCursor.X || cursor.Y != _parkedCursor.Y))
+            {
+                _cursorParked = false;
+            }
+            else if (_cursorParked && foreground != _parkedForeground)
+            {
+                NativeMethods.SetCursorPos(_originalCursor.X, _originalCursor.Y);
+                NativeMethods.GetCursorPos(out cursor);
+                _cursorParked = false;
+            }
+
+            if (NativeMethods.GetWindowRect(foreground, out var rect))
+            {
+                var inside = cursor.X >= rect.Left && cursor.X < rect.Right && cursor.Y >= rect.Top && cursor.Y < rect.Bottom;
+                if (center || !inside)
+                {
+                    if (!_cursorParked)
+                    {
+                        var parked = new NativeMethods.POINT
+                        {
+                            X = rect.Left + (rect.Right - rect.Left) / 2,
+                            Y = rect.Top + (rect.Bottom - rect.Top) / 2,
+                        };
+                        _cursorParked = true;
+                        _parkedForeground = foreground;
+                        _originalCursor = cursor;
+                        _parkedCursor = parked;
+                        _lastScrollTicks = Environment.TickCount64;
+                        NativeMethods.SetCursorPos(parked.X, parked.Y);
+                        Thread.Sleep(20);
+                    }
+                }
+            }
+
+            if (_cursorParked)
+            {
+                _lastScrollTicks = Environment.TickCount64;
+            }
+
+            NativeMethods.MouseWheel(down ? -120 : 120);
         }
+        catch
+        {
+        }
+    }
+
+    private void RestoreParkedCursor()
+    {
+        NativeMethods.GetCursorPos(out var current);
+        if (current.X == _parkedCursor.X && current.Y == _parkedCursor.Y)
+        {
+            NativeMethods.SetCursorPos(_originalCursor.X, _originalCursor.Y);
+        }
+
+        _cursorParked = false;
     }
 
     public void Navigate(bool back)
@@ -300,7 +362,20 @@ internal sealed class ActionExecutor
     {
         try
         {
-            WaitForModifierRelease(rightClick ? NativeMethods.VK_SHIFT : singleClick ? NativeMethods.VK_MENU : 0);
+            if (DebugLog.Enabled)
+            {
+                DebugLog.Write($"Execute type={target.ControlTypeName} fg={isForeground} right={rightClick} single={singleClick} window=0x{target.WindowHandle.ToInt64():X} point={target.ClickX},{target.ClickY}");
+            }
+
+            if (!WaitForModifiersReleased())
+            {
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write("Execute aborted: modifier still held");
+                }
+
+                return;
+            }
 
             if (target.ControlTypeName == "DesktopIcon")
             {
@@ -329,6 +404,11 @@ internal sealed class ActionExecutor
             var hit = NativeMethods.WindowFromPoint(new NativeMethods.POINT { X = target.ClickX, Y = target.ClickY });
             if (hit == IntPtr.Zero || NativeMethods.GetAncestor(hit, NativeMethods.GA_ROOT) != target.WindowHandle)
             {
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write($"Execute target no longer under point hit={hit}");
+                }
+
                 return;
             }
 
@@ -340,12 +420,22 @@ internal sealed class ActionExecutor
 
             if (singleClick)
             {
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write("Execute single click");
+                }
+
                 NativeMethods.LeftClick(target.ClickX, target.ClickY);
                 return;
             }
 
             if ((target.ControlTypeName is "ListItem" or "DataItem") && IsExplorerWindow(target.WindowHandle))
             {
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write("Execute explorer double click");
+                }
+
                 NativeMethods.DoubleClick(target.ClickX, target.ClickY);
                 return;
             }
@@ -374,33 +464,34 @@ internal sealed class ActionExecutor
         }
     }
 
-    private static bool WaitForModifierRelease(int vk)
+    private static bool WaitForModifiersReleased()
     {
-        if (vk == 0)
+        var deadline = Environment.TickCount64 + ModifierReleaseTimeoutMs;
+        while (IsAnyModifierDown())
         {
-            return true;
-        }
-
-        var deadline = Environment.TickCount64 + 400;
-        while (Environment.TickCount64 < deadline)
-        {
-            if (!IsModifierDown(vk))
+            if (Environment.TickCount64 >= deadline)
             {
-                return true;
+                return false;
             }
 
-            Thread.Sleep(10);
+            Thread.Sleep(5);
         }
 
-        return false;
+        return true;
     }
 
-    private static bool IsModifierDown(int vk) => vk switch
-    {
-        NativeMethods.VK_SHIFT => IsKeyDown(NativeMethods.VK_LSHIFT) || IsKeyDown(NativeMethods.VK_RSHIFT) || IsKeyDown(NativeMethods.VK_SHIFT),
-        NativeMethods.VK_MENU => IsKeyDown(NativeMethods.VK_LMENU) || IsKeyDown(NativeMethods.VK_RMENU) || IsKeyDown(NativeMethods.VK_MENU),
-        _ => IsKeyDown(vk),
-    };
+    private static bool IsAnyModifierDown() =>
+        IsKeyDown(NativeMethods.VK_LSHIFT)
+        || IsKeyDown(NativeMethods.VK_RSHIFT)
+        || IsKeyDown(NativeMethods.VK_SHIFT)
+        || IsKeyDown(NativeMethods.VK_LCONTROL)
+        || IsKeyDown(NativeMethods.VK_RCONTROL)
+        || IsKeyDown(NativeMethods.VK_CONTROL)
+        || IsKeyDown(NativeMethods.VK_LMENU)
+        || IsKeyDown(NativeMethods.VK_RMENU)
+        || IsKeyDown(NativeMethods.VK_MENU)
+        || IsKeyDown(NativeMethods.VK_LWIN)
+        || IsKeyDown(NativeMethods.VK_RWIN);
 
     private static bool IsKeyDown(int vk) => (NativeMethods.GetAsyncKeyState(vk) & 0x8000) != 0;
 

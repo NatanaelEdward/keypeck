@@ -8,6 +8,7 @@ internal static class UIA_PropertyIds
     public const int UIA_ControlTypePropertyId = 30003;
     public const int UIA_IsKeyboardFocusablePropertyId = 30009;
     public const int UIA_IsEnabledPropertyId = 30010;
+    public const int UIA_ClassNamePropertyId = 30012;
     public const int UIA_IsControlElementPropertyId = 30016;
     public const int UIA_IsOffscreenPropertyId = 30022;
     public const int UIA_IsExpandCollapsePatternAvailablePropertyId = 30028;
@@ -194,6 +195,14 @@ internal sealed unsafe class UiaClient : IDisposable
         Check(hr);
     }
 
+    public static IntPtr FindFirst(IntPtr root, int scope, IntPtr condition)
+    {
+        IntPtr result = IntPtr.Zero;
+        var hr = ((delegate* unmanaged[Stdcall]<IntPtr, int, IntPtr, IntPtr*, int>)(*(void***)root)[5])(
+            root, scope, condition, &result);
+        return hr >= 0 ? result : IntPtr.Zero;
+    }
+
     public static IntPtr FindAllBuildCache(IntPtr element, int scope, IntPtr condition, IntPtr cache)
     {
         IntPtr result = IntPtr.Zero;
@@ -216,6 +225,25 @@ internal sealed unsafe class UiaClient : IDisposable
     public static int GetCachedIsEnabled(IntPtr element) => GetInt(element, 60);
 
     public static int GetCachedIsOffscreen(IntPtr element) => GetInt(element, 70);
+
+    public static string GetCachedClassName(IntPtr element)
+    {
+        IntPtr result = IntPtr.Zero;
+        var hr = ((delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)(*(void***)element)[62])(element, &result);
+        if (hr < 0 || result == IntPtr.Zero)
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            return Marshal.PtrToStringBSTR(result) ?? string.Empty;
+        }
+        finally
+        {
+            SysFreeString(result);
+        }
+    }
 
     public static NativeMethods.RECT GetCachedBoundingRectangle(IntPtr element)
     {
@@ -313,6 +341,9 @@ internal sealed unsafe class UiaClient : IDisposable
 
     [DllImport("ole32.dll")]
     private static extern void CoUninitialize();
+
+    [DllImport("oleaut32.dll")]
+    private static extern void SysFreeString(IntPtr bstr);
 
     [DllImport("ole32.dll")]
     private static extern int CoCreateInstance(

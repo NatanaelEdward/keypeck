@@ -115,7 +115,11 @@ internal sealed class HintController : IDisposable
     {
         if (IsActive)
         {
-            DebugLog.Write($"HandleHookKey vk=0x{vkCode:X2} state={_state}");
+            if (DebugLog.Enabled)
+            {
+                DebugLog.Write($"HandleHookKey vk=0x{vkCode:X2} state={_state}");
+            }
+
             _dispatcher.Post(() => ProcessKey(vkCode, shift, alt));
         }
     }
@@ -275,7 +279,28 @@ internal sealed class HintController : IDisposable
         _labels = HintLabels.Generate(targets.Count);
         _matcher = new HintMatcher(_labels);
         _state = State.Hints;
-        _overlays.ShowHints(_targets, _labels, _matcher.Prefix);
+        if (DebugLog.Enabled)
+        {
+            for (var i = 0; i < targets.Count; i++)
+            {
+                var target = targets[i];
+                DebugLog.Write($"Target {i} label={_labels[i]} type={target.ControlTypeName} fg={target.IsForeground} window=0x{target.WindowHandle.ToInt64():X} point={target.ClickX},{target.ClickY}");
+            }
+        }
+
+        try
+        {
+            _overlays.ShowHints(_targets, _labels, _matcher.Prefix);
+        }
+        catch (Exception ex)
+        {
+            if (DebugLog.Enabled)
+            {
+                DebugLog.Write("ShowHints failed: " + ex.GetType().Name);
+            }
+
+            Cancel();
+        }
     }
 
     private void EnterGrid()
@@ -289,8 +314,24 @@ internal sealed class HintController : IDisposable
         _gridCells = GridLayout.Create(_activeMonitor.Bounds);
         _gridMatcher = new HintMatcher(_gridCells.Select(cell => cell.Label).ToList());
         _state = State.Grid;
-        DebugLog.Write($"EnterGrid cells={_gridCells.Count}");
-        _overlays.ShowGrid(_activeMonitor, _gridCells, _gridMatcher.Prefix);
+        if (DebugLog.Enabled)
+        {
+            DebugLog.Write($"EnterGrid cells={_gridCells.Count}");
+        }
+
+        try
+        {
+            _overlays.ShowGrid(_activeMonitor, _gridCells, _gridMatcher.Prefix);
+        }
+        catch (Exception ex)
+        {
+            if (DebugLog.Enabled)
+            {
+                DebugLog.Write("ShowGrid failed: " + ex.GetType().Name);
+            }
+
+            Cancel();
+        }
     }
 
     private void ProcessKey(int vk, bool shift, bool alt)
@@ -306,7 +347,11 @@ internal sealed class HintController : IDisposable
             return;
         }
 
-        DebugLog.Write($"ProcessKey vk=0x{vk:X2} state={_state}");
+        if (DebugLog.Enabled)
+        {
+            DebugLog.Write($"ProcessKey vk=0x{vk:X2} state={_state}");
+        }
+
         switch (_state)
         {
             case State.Scanning:
@@ -392,7 +437,19 @@ internal sealed class HintController : IDisposable
         }
 
         var visible = new HashSet<int>(_matcher.VisibleIndices);
-        _overlays.ShowHints(_targets, _labels, _matcher.Prefix, visible);
+        try
+        {
+            _overlays.ShowHints(_targets, _labels, _matcher.Prefix, visible);
+        }
+        catch (Exception ex)
+        {
+            if (DebugLog.Enabled)
+            {
+                DebugLog.Write("ShowHints failed: " + ex.GetType().Name);
+            }
+
+            Cancel();
+        }
     }
 
     private void ProcessGridKey(int vk)
@@ -446,7 +503,19 @@ internal sealed class HintController : IDisposable
         }
 
         var visible = new HashSet<int>(_gridMatcher.VisibleIndices);
-        _overlays.ShowGrid(_activeMonitor, _gridCells, _gridMatcher.Prefix, visible);
+        try
+        {
+            _overlays.ShowGrid(_activeMonitor, _gridCells, _gridMatcher.Prefix, visible);
+        }
+        catch (Exception ex)
+        {
+            if (DebugLog.Enabled)
+            {
+                DebugLog.Write("ShowGrid failed: " + ex.GetType().Name);
+            }
+
+            Cancel();
+        }
     }
 
     private void StartNudge(int cellIndex)
@@ -477,7 +546,20 @@ internal sealed class HintController : IDisposable
         {
             _gridMatcher = new HintMatcher(_gridCells.Select(cell => cell.Label).ToList());
             _state = State.Grid;
-            _overlays.ShowGrid(_activeMonitor, _gridCells, _gridMatcher.Prefix);
+            try
+            {
+                _overlays.ShowGrid(_activeMonitor, _gridCells, _gridMatcher.Prefix);
+            }
+            catch (Exception ex)
+            {
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write("ShowGrid failed: " + ex.GetType().Name);
+                }
+
+                Cancel();
+            }
+
             return;
         }
 
@@ -486,7 +568,7 @@ internal sealed class HintController : IDisposable
             var x = _nudgeX;
             var y = _nudgeY;
             SetInactive();
-            NativeMethods.RightClick(x, y);
+            _ = _executor.ClickAtAsync(x, y, rightClick: true);
             return;
         }
 
@@ -495,7 +577,7 @@ internal sealed class HintController : IDisposable
             var x = _nudgeX;
             var y = _nudgeY;
             SetInactive();
-            NativeMethods.LeftClick(x, y);
+            _ = _executor.ClickAtAsync(x, y, rightClick: false);
             return;
         }
 

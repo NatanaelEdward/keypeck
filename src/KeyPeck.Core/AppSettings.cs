@@ -13,7 +13,6 @@ public sealed class AppSettings
     };
 
     private List<string> _extraSkippedProcesses = new();
-    private HashSet<string>? _normalizedExtraProcesses;
 
     public bool UseShiftF { get; set; } = true;
 
@@ -24,11 +23,7 @@ public sealed class AppSettings
     public List<string> ExtraSkippedProcesses
     {
         get => _extraSkippedProcesses;
-        set
-        {
-            _extraSkippedProcesses = value ?? new List<string>();
-            _normalizedExtraProcesses = null;
-        }
+        set => _extraSkippedProcesses = value ?? new List<string>();
     }
 
     public bool HasEnabledTrigger => UseShiftF || UseAltSemicolon;
@@ -46,13 +41,17 @@ public sealed class AppSettings
             return true;
         }
 
-        return NormalizedExtraProcesses.Contains(normalized);
-    }
+        var extra = _extraSkippedProcesses;
+        for (var i = 0; i < extra.Count; i++)
+        {
+            if (string.Equals(NormalizeProcessName(extra[i]), normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
 
-    private HashSet<string> NormalizedExtraProcesses =>
-        _normalizedExtraProcesses ??= new HashSet<string>(
-            NormalizeProcesses(_extraSkippedProcesses),
-            StringComparer.OrdinalIgnoreCase);
+        return false;
+    }
 
     public static string NormalizeProcessName(string? processName)
     {

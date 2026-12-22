@@ -20,15 +20,32 @@ internal sealed class LayeredOverlay : IDisposable
     private const uint WsExTopMost = NativeMethods.WS_EX_TOPMOST;
     private const int MaNoActivate = 3;
     private const int HtTransparent = -1;
+    private const uint DibRgbColors = 0;
 
     private static readonly NativeMethods.WndProc WindowProc = OverlayWndProc;
     private static readonly Brush BadgeBackground = new SolidBrush(Color.FromArgb(255, 247, 133));
     private static readonly Brush BadgeText = new SolidBrush(Color.FromArgb(17, 17, 17));
     private static readonly Brush BadgePrefix = new SolidBrush(Color.FromArgb(122, 96, 0));
+    private static readonly Brush DimBrush = new SolidBrush(Color.FromArgb(0x24, 0, 0, 0));
     private static readonly Color BadgeBorderColor = Color.FromArgb(227, 190, 35);
+    private static readonly StringFormat BadgeFormat = CreateBadgeFormat();
     private static bool _classRegistered;
 
     private IntPtr _hwnd;
+    private Bitmap? _bitmap;
+    private Graphics? _graphics;
+    private IntPtr _memoryDc;
+    private IntPtr _hBitmap;
+    private IntPtr _oldBitmap;
+    private int _surfaceWidth;
+    private int _surfaceHeight;
+    private Font? _hintFont;
+    private Font? _gridFont;
+    private Pen? _borderPen;
+    private float _fontScaleX;
+    private float _fontScaleY;
+    private bool _shown;
+    private PixelRect _windowBounds;
 
     public LayeredOverlay()
     {
@@ -62,59 +79,57 @@ internal sealed class LayeredOverlay : IDisposable
             return;
         }
 
-        var width = windowBounds.Width;
-        var height = windowBounds.Height;
-        using var bitmap = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
-        using (var graphics = Graphics.FromImage(bitmap))
+        if (!EnsureSurface(windowBounds.Width, windowBounds.Height))
         {
-            graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            graphics.Clear(Color.Transparent);
+            return;
+        }
 
-            if (dim)
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var graphics = _graphics!;
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        graphics.Clear(Color.Transparent);
+
+        if (dim)
+        {
+            graphics.FillRectangle(DimBrush, 0, 0, windowBounds.Width, windowBounds.Height);
+        }
+
+        if (cells is { Count: > 0 })
+        {
+            DrawGridLines(graphics, cells, windowBounds, scaleX);
+        }
+
+        if (badges.Count > 0)
+        {
+            EnsureFonts(scaleX, scaleY);
+            foreach (var badge in badges)
             {
-                using var dimBrush = new SolidBrush(Color.FromArgb(0x24, 0, 0, 0));
-                graphics.FillRectangle(dimBrush, 0, 0, width, height);
-            }
-
-            if (cells is { Count: > 0 })
-            {
-                DrawGridLines(graphics, cells, windowBounds, scaleX);
-            }
-
-            if (badges.Count > 0)
-            {
-                var hintFont = new Font("Segoe UI", 12f * (float)scaleY, FontStyle.Bold, GraphicsUnit.Pixel);
-                var gridFont = new Font("Segoe UI", 13f * (float)scaleY, FontStyle.Bold, GraphicsUnit.Pixel);
-                using var borderPen = new Pen(BadgeBorderColor, Math.Max(1f, (float)scaleX));
-                using var generic = StringFormat.GenericTypographic;
-                using var format = new StringFormat(generic)
-                {
-                    Alignment = StringAlignment.Near,
-                    LineAlignment = StringAlignment.Center,
-                    FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces,
-                };
-
-                try
-                {
-                    foreach (var badge in badges)
-                    {
-                        DrawBadge(graphics, badge, windowBounds, badge.IsGrid ? gridFont : hintFont, borderPen, format, scaleX, scaleY);
-                    }
-                }
-                finally
-                {
-                    hintFont.Dispose();
-                    gridFont.Dispose();
-                }
+                DrawBadge(
+                    graphics,
+                    badge,
+                    windowBounds,
+                    badge.IsGrid ? _gridFont! : _hintFont!,
+                    _borderPen!,
+                    BadgeFormat,
+                    scaleX,
+                    scaleY);
             }
         }
 
-        Upload(bitmap, windowBounds);
+        graphics.Flush(FlushIntention.Sync);
+        Upload(windowBounds);
+        if (DebugLog.Enabled)
+        {
+            var ms = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            DebugLog.Write($"Overlay render {windowBounds.Width}x{windowBounds.Height} badges={badges.Count} surface={_surfaceWidth}x{_surfaceHeight} ms={ms:F1}");
+        }
     }
 
     public void Dispose()
     {
+        DisposeSurface();
+        DisposeFonts();
         if (_hwnd != IntPtr.Zero)
         {
             NativeMethods.DestroyWindow(_hwnd);
@@ -122,32 +137,154 @@ internal sealed class LayeredOverlay : IDisposable
         }
     }
 
-    private void Upload(Bitmap bitmap, PixelRect windowBounds)
+    private static StringFormat CreateBadgeFormat()
     {
+        var format = new StringFormat(StringFormat.GenericTypographic)
+        {
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces,
+        };
+        return format;
+    }
+
+    private bool EnsureSurface(int width, int height)
+    {
+        if (_graphics != null && _memoryDc != IntPtr.Zero && width <= _surfaceWidth && height <= _surfaceHeight)
+        {
+            return true;
+        }
+
+        DisposeSurface();
         var screenDc = NativeMethods.GetDC(IntPtr.Zero);
-        var memoryDc = IntPtr.Zero;
-        var hBitmap = IntPtr.Zero;
-        var oldBitmap = IntPtr.Zero;
+        if (screenDc == IntPtr.Zero)
+        {
+            return false;
+        }
+
         try
         {
-            if (screenDc == IntPtr.Zero)
+            var info = new NativeMethods.BITMAPINFO
             {
-                return;
+                bmiHeader = new NativeMethods.BITMAPINFOHEADER
+                {
+                    biSize = (uint)Marshal.SizeOf<NativeMethods.BITMAPINFOHEADER>(),
+                    biWidth = width,
+                    biHeight = -height,
+                    biPlanes = 1,
+                    biBitCount = 32,
+                    biCompression = 0,
+                    biSizeImage = (uint)(width * height * 4),
+                },
+            };
+            _hBitmap = NativeMethods.CreateDIBSection(screenDc, ref info, DibRgbColors, out var bits, IntPtr.Zero, 0);
+            if (_hBitmap == IntPtr.Zero || bits == IntPtr.Zero)
+            {
+                DisposeSurface();
+                return false;
             }
 
-            memoryDc = NativeMethods.CreateCompatibleDC(screenDc);
-            if (memoryDc == IntPtr.Zero)
+            _memoryDc = NativeMethods.CreateCompatibleDC(screenDc);
+            if (_memoryDc == IntPtr.Zero)
             {
-                return;
+                DisposeSurface();
+                return false;
             }
 
-            hBitmap = bitmap.GetHbitmap(Color.FromArgb(0));
-            if (hBitmap == IntPtr.Zero)
+            _oldBitmap = NativeMethods.SelectObject(_memoryDc, _hBitmap);
+            _bitmap = new Bitmap(width, height, width * 4, PixelFormat.Format32bppPArgb, bits);
+            _graphics = Graphics.FromImage(_bitmap);
+            _surfaceWidth = width;
+            _surfaceHeight = height;
+            return true;
+        }
+        catch
+        {
+            DisposeSurface();
+            return false;
+        }
+        finally
+        {
+            NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+        }
+    }
+
+    private void DisposeSurface()
+    {
+        _graphics?.Dispose();
+        _graphics = null;
+        _bitmap?.Dispose();
+        _bitmap = null;
+        if (_memoryDc != IntPtr.Zero)
+        {
+            if (_oldBitmap != IntPtr.Zero)
             {
-                return;
+                NativeMethods.SelectObject(_memoryDc, _oldBitmap);
+                _oldBitmap = IntPtr.Zero;
             }
 
-            oldBitmap = NativeMethods.SelectObject(memoryDc, hBitmap);
+            if (_hBitmap != IntPtr.Zero)
+            {
+                NativeMethods.DeleteObject(_hBitmap);
+                _hBitmap = IntPtr.Zero;
+            }
+
+            NativeMethods.DeleteDC(_memoryDc);
+            _memoryDc = IntPtr.Zero;
+        }
+        else if (_hBitmap != IntPtr.Zero)
+        {
+            NativeMethods.DeleteObject(_hBitmap);
+            _hBitmap = IntPtr.Zero;
+        }
+
+        _surfaceWidth = 0;
+        _surfaceHeight = 0;
+    }
+
+    private void EnsureFonts(double scaleX, double scaleY)
+    {
+        var sx = (float)scaleX;
+        var sy = (float)scaleY;
+        if (_hintFont != null && _gridFont != null && _borderPen != null
+            && Math.Abs(_fontScaleX - sx) < 0.001f && Math.Abs(_fontScaleY - sy) < 0.001f)
+        {
+            return;
+        }
+
+        DisposeFonts();
+        _hintFont = new Font("Segoe UI", 12f * sy, FontStyle.Bold, GraphicsUnit.Pixel);
+        _gridFont = new Font("Segoe UI", 13f * sy, FontStyle.Bold, GraphicsUnit.Pixel);
+        _borderPen = new Pen(BadgeBorderColor, Math.Max(1f, sx));
+        _fontScaleX = sx;
+        _fontScaleY = sy;
+    }
+
+    private void DisposeFonts()
+    {
+        _hintFont?.Dispose();
+        _hintFont = null;
+        _gridFont?.Dispose();
+        _gridFont = null;
+        _borderPen?.Dispose();
+        _borderPen = null;
+    }
+
+    private void Upload(PixelRect windowBounds)
+    {
+        if (_memoryDc == IntPtr.Zero)
+        {
+            return;
+        }
+
+        var screenDc = NativeMethods.GetDC(IntPtr.Zero);
+        if (screenDc == IntPtr.Zero)
+        {
+            return;
+        }
+
+        try
+        {
             var size = new NativeMethods.SIZE { cx = windowBounds.Width, cy = windowBounds.Height };
             var source = new NativeMethods.POINT { X = 0, Y = 0 };
             var destination = new NativeMethods.POINT { X = windowBounds.X, Y = windowBounds.Y };
@@ -164,7 +301,7 @@ internal sealed class LayeredOverlay : IDisposable
                 screenDc,
                 ref destination,
                 ref size,
-                memoryDc,
+                _memoryDc,
                 ref source,
                 0,
                 ref blend,
@@ -172,36 +309,23 @@ internal sealed class LayeredOverlay : IDisposable
         }
         finally
         {
-            if (oldBitmap != IntPtr.Zero)
-            {
-                NativeMethods.SelectObject(memoryDc, oldBitmap);
-            }
-
-            if (hBitmap != IntPtr.Zero)
-            {
-                NativeMethods.DeleteObject(hBitmap);
-            }
-
-            if (memoryDc != IntPtr.Zero)
-            {
-                NativeMethods.DeleteDC(memoryDc);
-            }
-
-            if (screenDc != IntPtr.Zero)
-            {
-                NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
-            }
+            NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
         }
 
-        NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWNOACTIVATE);
-        NativeMethods.SetWindowPos(
-            _hwnd,
-            NativeMethods.HWND_TOPMOST,
-            windowBounds.X,
-            windowBounds.Y,
-            windowBounds.Width,
-            windowBounds.Height,
-            NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+        if (!_shown || _windowBounds != windowBounds)
+        {
+            NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+            NativeMethods.SetWindowPos(
+                _hwnd,
+                NativeMethods.HWND_TOPMOST,
+                windowBounds.X,
+                windowBounds.Y,
+                windowBounds.Width,
+                windowBounds.Height,
+                NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+            _shown = true;
+            _windowBounds = windowBounds;
+        }
     }
 
     private static void DrawGridLines(Graphics graphics, IReadOnlyList<GridCell> cells, PixelRect windowBounds, double scaleX)
