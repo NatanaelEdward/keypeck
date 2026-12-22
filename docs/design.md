@@ -1,0 +1,81 @@
+# KeyPeck design notes
+
+KeyPeck is a Windows tray app that puts Vimium-style hint labels on clickable things across the desktop. `Shift+F` shows hints, typing a label clicks the target, and `;` switches to a grid for anything Windows accessibility misses.
+
+These notes cover how the current build is put together and why.
+
+## Shape of the app
+
+- .NET 8 WinExe targeting `net8.0-windows`. No WPF, no WinForms, and no WindowsDesktop framework reference.
+- Two NuGet packages: `Interop.UIAutomationClient` for raw UI Automation and `System.Drawing.Common` for GDI+ drawing.
+- One STA UI thread owns a hidden message window, a `UiDispatcher` queue, the tray icon, overlay windows, and the settings window.
+- A dedicated keyboard hook thread watches for `Shift+F`, `Alt+;`, and `Ctrl+Alt+F12`, and captures keys while hints are active.
+- UIA scans and click actions run on their own threads. A slow provider can't block the keyboard hook or the UI thread.
+
+## Files
+
+| File | Job |
+|---|---|
+| `Program.cs` | Single-instance mutex and startup. |
+| `App.cs` | Hidden window, message loop, tray events, settings, help, shutdown. |
+| `KeyboardHook.cs` | Low-level keyboard hook, trigger classification, key capture during sessions. |
+| `MouseHook.cs` | Cancels hints when the mouse is clicked. |
+| `TypingGuard.cs` | Decides whether `Shift+F` should type a capital F instead of opening hints. |
+| `UiaScanner.cs` | Raw COM UIA scan of visible windows with cached properties. |
+| `DesktopIconScanner.cs` | Reads desktop icons from the Explorer list view and returns click targets. |
+| `ActionExecutor.cs` | Left-click, right-click, double-click, or UIA pattern action. |
+| `HintController.cs` | State machine for scanning, hints, grid, and nudge. |
+| `LayeredOverlay.cs` | Win32 layered popup drawn with GDI+ and `UpdateLayeredWindow`. |
+| `OverlayManager.cs` | Places badges, sizes hint overlays to their union, and owns overlay lifetimes. |
+| `TrayIcon.cs` | Native tray icon and popup menu. |
+| `SettingsWindow.cs` | Native Win32 settings window. |
+| `KeyPeck.Core` | Label matching, grid layout, badge placement, settings storage, typing and trigger rules. |
+
+## Behaviour
+
+- **Labels:** fixed-length base-14 labels from `sadfjklewcmpgh`. One character covers up to 14 targets, two cover up to 196, three cover more. Labels are prefix-free, so a match is unambiguous.
+- **Order:** targets in the foreground window come first, then other visible windows in z-order, then desktop icons, then the taskbar. Desktop icons move to the front when the desktop itself is focused.
+- **Occlusion:** a target is kept only if `WindowFromPoint` at its center or a quarter point resolves to the same top-level window.
+- **Hints:** the overlay window covers only the bounding box of the badges, not the whole monitor.
+- **Grid:** covers the active monitor because it draws a dim layer and grid lines. Up to 196 cells, two-character labels.
+- **Right-click:** hold `Shift` while typing a hint label, or press `R` (or `Shift+Enter`/`Shift+Space`) in nudge mode.
+- **Typing guard:** `Shift+F` passes through when the foreground process is skipped, the focused element is an edit/combo/data item control, or the legacy focus class is an edit control. The UIA lookup waits at most 80 ms; a timeout passes the key through.
+- **Skips:** browsers are skipped by default. Any skipped process is excluded from scanning for every trigger, including `Alt+;`.
+- **Cancel:** `Esc`, a mouse button press, or a foreground window change ends the session. The mouse click still reaches the app.
+
+## Why it's built this way
+
+The first version used WPF for the overlay and WinForms for the tray. It idled around 59 MB and jumped to about 155 MB with hints visible, mostly from WPF's transparent window, the WPF/WinForms assemblies, and GPU driver DLLs.
+
+The current build uses native Win32 surfaces:
+
+- Tray and menus go through `Shell_NotifyIconW` and `TrackPopupMenuEx`.
+- Hints use a layered popup (`UpdateLayeredWindow` with a 32bpp bitmap) and GDI+ drawing.
+- Accessibility uses raw COM `IUIAutomation` with a cache request in `AutomationElementMode_None`, so no live element references are kept.
+- Overlay windows and bitmaps are destroyed when a session ends.
+- The tray icon comes from the exe's icon resource, so `System.Drawing.Common` doesn't load until the first hint.
+
+NativeAOT would shrink memory and startup further, but it needs MSVC Build Tools and the Windows SDK C++ workload, which weren't installed on the development machine. The app is structured so it can move to AOT later; settings would need source-generated JSON.
+
+## Measurements
+
+Taken on Windows 11, 1920×1080 at 125% scaling:
+
+| State | WPF build | Current build |
+|---|---:|---:|
+| Idle working set / private | 59 MB / 14 MB | 27 MB / 7 MB |
+| Hints visible | 155 MB / 111 MB | 52 MB / 10.5 MB |
+| Grid visible | — | 55 MB / 11 MB |
+| After closing hints | 155–170 MB / 111–131 MB | 44 MB / 10.5 MB |
+| Published size | 295 KB plus PDBs | 1.04 MiB single exe |
+
+A plain .NET 8 WinExe with no UI measured 21 MB working set and 5.7 MB private on the same machine, so 27 MB idle is close to the floor without NativeAOT.
+
+## Known limits
+
+- UIA coverage depends on the app. Custom-drawn apps and games may expose nothing; grid mode still works.
+- Elevated windows, UAC prompts, the lock screen, and the secure desktop are unreachable from a normal-integrity process.
+- Exclusive fullscreen games block the overlay.
+- The typing guard is a heuristic. Custom editors, spreadsheet cells, and terminals can still misfire; skip list, `Alt+;`, and pause are the escape hatches.
+- Mixed-DPI multi-monitor setups are implemented per monitor but only tested on one display.
+- The binary is unsigned. Public downloads may trigger SmartScreen.

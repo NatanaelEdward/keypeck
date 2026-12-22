@@ -1,0 +1,132 @@
+using KeyPeck.Core;
+
+namespace KeyPeck.Core.Tests;
+
+public class SettingsTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "KeyPeckTests-" + Guid.NewGuid().ToString("N"));
+
+    public SettingsTests()
+    {
+        Directory.CreateDirectory(_dir);
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_dir, recursive: true);
+        }
+        catch
+        {
+        }
+    }
+
+    private string SettingsPath => Path.Combine(_dir, "settings.json");
+
+    [Fact]
+    public void Defaults_AreExpected()
+    {
+        var settings = new AppSettings();
+        Assert.True(settings.UseShiftF);
+        Assert.True(settings.UseAltSemicolon);
+        Assert.True(settings.SkipBrowsers);
+        Assert.Empty(settings.ExtraSkippedProcesses);
+    }
+
+    [Fact]
+    public void Load_MissingFile_ReturnsDefaults()
+    {
+        var loaded = new SettingsStore(SettingsPath).Load();
+        Assert.True(loaded.UseShiftF);
+        Assert.True(loaded.UseAltSemicolon);
+        Assert.True(loaded.SkipBrowsers);
+        Assert.Empty(loaded.ExtraSkippedProcesses);
+    }
+
+    [Fact]
+    public void Load_CorruptJson_ReturnsDefaults()
+    {
+        File.WriteAllText(SettingsPath, "{ not valid json");
+        var loaded = new SettingsStore(SettingsPath).Load();
+        Assert.True(loaded.UseShiftF);
+        Assert.True(loaded.UseAltSemicolon);
+        Assert.True(loaded.SkipBrowsers);
+        Assert.Empty(loaded.ExtraSkippedProcesses);
+    }
+
+    [Fact]
+    public void SaveThenLoad_RoundTripsAndNormalizesProcesses()
+    {
+        var store = new SettingsStore(SettingsPath);
+        var settings = new AppSettings
+        {
+            UseShiftF = false,
+            UseAltSemicolon = true,
+            SkipBrowsers = false,
+            ExtraSkippedProcesses = new List<string> { " Notepad.exe ", "CALC", "", "notepad", "  " },
+        };
+
+        store.Save(settings);
+        var loaded = store.Load();
+
+        Assert.False(loaded.UseShiftF);
+        Assert.True(loaded.UseAltSemicolon);
+        Assert.False(loaded.SkipBrowsers);
+        Assert.Equal(new[] { "notepad", "calc" }, loaded.ExtraSkippedProcesses);
+    }
+
+    [Fact]
+    public void Save_CreatesMissingDirectory()
+    {
+        var nested = Path.Combine(_dir, "a", "b", "settings.json");
+        var store = new SettingsStore(nested);
+        store.Save(new AppSettings { UseShiftF = false });
+        Assert.True(File.Exists(nested));
+        Assert.False(store.Load().UseShiftF);
+    }
+
+    [Fact]
+    public void ShouldSkipProcess_BrowsersSkippedWhenToggleOn()
+    {
+        var settings = new AppSettings { SkipBrowsers = true };
+        Assert.True(settings.ShouldSkipProcess("chrome"));
+        Assert.True(settings.ShouldSkipProcess("Chrome.EXE"));
+        Assert.True(settings.ShouldSkipProcess("msedge"));
+        Assert.True(settings.ShouldSkipProcess("firefox"));
+        Assert.True(settings.ShouldSkipProcess("brave"));
+        Assert.True(settings.ShouldSkipProcess("opera"));
+        Assert.True(settings.ShouldSkipProcess("vivaldi"));
+        Assert.False(settings.ShouldSkipProcess("notepad"));
+        Assert.False(settings.ShouldSkipProcess(""));
+    }
+
+    [Fact]
+    public void ShouldSkipProcess_BrowsersNotSkippedWhenToggleOff()
+    {
+        var settings = new AppSettings { SkipBrowsers = false };
+        Assert.False(settings.ShouldSkipProcess("chrome"));
+        Assert.False(settings.ShouldSkipProcess("msedge"));
+    }
+
+    [Fact]
+    public void ShouldSkipProcess_ExtraProcessesAlwaysSkipped()
+    {
+        var settings = new AppSettings
+        {
+            SkipBrowsers = false,
+            ExtraSkippedProcesses = new List<string> { "Notepad.exe", "calc" },
+        };
+        Assert.True(settings.ShouldSkipProcess("notepad"));
+        Assert.True(settings.ShouldSkipProcess("NOTEPAD.EXE"));
+        Assert.True(settings.ShouldSkipProcess("calc"));
+        Assert.False(settings.ShouldSkipProcess("chrome"));
+    }
+
+    [Fact]
+    public void GetDefaultPath_EndsWithAppFolderAndSettingsJson()
+    {
+        var path = SettingsStore.GetDefaultPath();
+        Assert.EndsWith(Path.Combine("KeyPeck", "settings.json"), path);
+    }
+}

@@ -1,0 +1,250 @@
+using System.Runtime.InteropServices;
+using KeyPeck.Core;
+using KeyPeck.Native;
+
+namespace KeyPeck;
+
+internal sealed class App : IDisposable
+{
+    private const string HiddenClassName = "KeyPeckHidden";
+    private static readonly NativeMethods.WndProc WindowProcDelegate = HiddenWndProc;
+    private static App? _instance;
+    private static bool _classRegistered;
+
+    private readonly UiDispatcher _dispatcher = new();
+    private IntPtr _hwnd;
+    private uint _taskbarCreatedMessage;
+    private SettingsStore _settingsStore = null!;
+    private AppSettings _settings = new();
+    private TrayIcon? _tray;
+    private KeyboardHook? _hook;
+    private HintController? _controller;
+    private OverlayManager? _overlays;
+    private MouseHook? _mouseHook;
+    private bool _paused;
+
+    public int Run(bool openSettings = false)
+    {
+        _instance = this;
+        EnsureClassRegistered();
+        _hwnd = NativeMethods.CreateWindowExW(
+            0,
+            HiddenClassName,
+            "KeyPeck",
+            0,
+            0,
+            0,
+            0,
+            0,
+            IntPtr.Zero,
+            IntPtr.Zero,
+            NativeMethods.GetModuleHandleW(null),
+            IntPtr.Zero);
+        if (_hwnd == IntPtr.Zero)
+        {
+            return 1;
+        }
+
+        _dispatcher.Attach(_hwnd);
+        _settingsStore = new SettingsStore(SettingsStore.GetDefaultPath());
+        _settings = _settingsStore.Load();
+
+        var typingGuard = new TypingGuard(() => _settings);
+        var scanner = new UiaScanner(() => _settings);
+        var executor = new ActionExecutor();
+        _overlays = new OverlayManager();
+        _mouseHook = new MouseHook();
+        _controller = new HintController(_dispatcher, _hwnd, scanner, executor, _overlays, _mouseHook);
+
+        _hook = new KeyboardHook
+        {
+            IsPaused = () => _controller?.IsPaused ?? true,
+            IsOverlayActive = () => _controller?.IsActive ?? false,
+            ShouldPassShiftF = typingGuard.ShouldPassShiftF,
+            ShiftFEnabled = () => _settings.UseShiftF,
+            AltSemicolonEnabled = () => _settings.UseAltSemicolon,
+        };
+        _hook.ShiftFTriggered += () => _controller?.RequestHintMode();
+        _hook.AltSemicolonTriggered += () => _controller?.RequestHintMode();
+        _hook.PauseHotkeyTriggered += () => _dispatcher.Post(TogglePause);
+        _hook.OverlayKeyDown += vk => _controller?.HandleHookKey(vk);
+        _hook.Start();
+
+        _tray = new TrayIcon(_hwnd);
+        _tray.SetSkipBrowsers(_settings.SkipBrowsers);
+        _tray.PauseToggled += TogglePause;
+        _tray.SkipBrowsersToggled += OnSkipBrowsersToggled;
+        _tray.SettingsRequested += OpenSettings;
+        _tray.HelpRequested += ShowHelp;
+        _tray.QuitRequested += () => NativeMethods.PostQuitMessage(0);
+        _taskbarCreatedMessage = NativeMethods.RegisterWindowMessageW("TaskbarCreated");
+        if (openSettings)
+        {
+            OpenSettings();
+        }
+
+        while (NativeMethods.GetMessageW(out var message, IntPtr.Zero, 0, 0) > 0)
+        {
+            NativeMethods.TranslateMessage(ref message);
+            NativeMethods.DispatchMessageW(ref message);
+        }
+
+        Dispose();
+        return 0;
+    }
+
+    public void Dispose()
+    {
+        _hook?.Dispose();
+        _hook = null;
+        _controller?.Dispose();
+        _controller = null;
+        _overlays?.Dispose();
+        _overlays = null;
+        _mouseHook?.Dispose();
+        _mouseHook = null;
+        _tray?.Dispose();
+        _tray = null;
+        if (_hwnd != IntPtr.Zero)
+        {
+            NativeMethods.DestroyWindow(_hwnd);
+            _hwnd = IntPtr.Zero;
+        }
+
+        if (ReferenceEquals(_instance, this))
+        {
+            _instance = null;
+        }
+    }
+
+    private static void EnsureClassRegistered()
+    {
+        if (_classRegistered)
+        {
+            return;
+        }
+
+        var wc = new NativeMethods.WNDCLASSEXW
+        {
+            cbSize = Marshal.SizeOf<NativeMethods.WNDCLASSEXW>(),
+            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(WindowProcDelegate),
+            hInstance = NativeMethods.GetModuleHandleW(null),
+            hCursor = NativeMethods.LoadCursorW(IntPtr.Zero, NativeMethods.IDC_ARROW),
+            hbrBackground = IntPtr.Zero,
+            lpszClassName = HiddenClassName,
+        };
+        NativeMethods.RegisterClassExW(ref wc);
+        _classRegistered = true;
+    }
+
+    private static IntPtr HiddenWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        var app = _instance;
+        if (app != null)
+        {
+            if (msg == UiDispatcher.WmDispatch)
+            {
+                app._dispatcher.Drain();
+                return IntPtr.Zero;
+            }
+
+            if (msg == TrayIcon.WmTrayIcon)
+            {
+                app._tray?.HandleCallback(lParam);
+                return IntPtr.Zero;
+            }
+
+            if (msg == NativeMethods.WM_TIMER && wParam.ToInt64() == 1)
+            {
+                app._controller?.OnForegroundTimer();
+                return IntPtr.Zero;
+            }
+
+            if (app._taskbarCreatedMessage != 0 && msg == app._taskbarCreatedMessage)
+            {
+                app._tray?.HandleTaskbarCreated();
+                return IntPtr.Zero;
+            }
+
+            if (msg == NativeMethods.WM_CLOSE)
+            {
+                NativeMethods.DestroyWindow(hWnd);
+                return IntPtr.Zero;
+            }
+
+            if (msg == NativeMethods.WM_DESTROY)
+            {
+                NativeMethods.PostQuitMessage(0);
+                return IntPtr.Zero;
+            }
+        }
+
+        return NativeMethods.DefWindowProcW(hWnd, msg, wParam, lParam);
+    }
+
+    private void TogglePause()
+    {
+        if (_controller == null)
+        {
+            return;
+        }
+
+        _controller.TogglePause();
+        _paused = _controller.IsPaused;
+        _tray?.SetPaused(_paused);
+    }
+
+    private void OnSkipBrowsersToggled(bool skipBrowsers)
+    {
+        _settings.SkipBrowsers = skipBrowsers;
+        SaveSettings();
+    }
+
+    private void OpenSettings()
+    {
+        SettingsWindow.Show(
+            _hwnd,
+            _settings,
+            updated =>
+            {
+                _settings = updated;
+                SaveSettings();
+                _tray?.SetSkipBrowsers(updated.SkipBrowsers);
+            },
+            static () => { });
+    }
+
+    private void SaveSettings()
+    {
+        try
+        {
+            _settingsStore.Save(_settings);
+        }
+        catch (Exception ex)
+        {
+            NativeMethods.MessageBoxW(
+                _hwnd,
+                "Could not save settings: " + ex.Message,
+                "KeyPeck",
+                NativeMethods.MB_OK | NativeMethods.MB_ICONWARNING | NativeMethods.MB_SETFOREGROUND);
+        }
+    }
+
+    private void ShowHelp()
+    {
+        NativeMethods.MessageBoxW(
+            _hwnd,
+            "Shift+F (when not typing in a text field) or Alt+; shows hint labels on clickable things.\n\n" +
+            "Type a label to click it. Hold Shift while typing the label to right-click instead. Esc cancels. Backspace removes a typed character.\n\n" +
+            "Press ; while hints are up, or when nothing is found, to switch to grid mode. " +
+            "Type the cell label, nudge with arrow keys or h/j/k/l (Shift = 50 px, Alt = 1 px), " +
+            "then Enter or Space to click, or press R (or Shift+Enter/Space) to right-click. Backspace returns to the grid.\n\n" +
+            "Ctrl+Alt+F12 pauses or resumes hints. The tray menu also has Pause, Skip browsers, Settings, and Quit.\n\n" +
+            "Web browsers are skipped by default so your Vimium extension keeps handling web pages. " +
+            "Uncheck \"Skip web browsers\" in Settings to label browser controls with this app too.\n\n" +
+            "If Shift+F misfires in an app, add its process name to the skip list in Settings, " +
+            "or turn off Shift+F and use Alt+; instead.",
+            "KeyPeck - How to use",
+            NativeMethods.MB_OK | NativeMethods.MB_ICONINFORMATION | NativeMethods.MB_SETFOREGROUND);
+    }
+}
