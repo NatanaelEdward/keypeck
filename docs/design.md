@@ -20,7 +20,7 @@ These notes cover how the current build is put together and why.
 | `App.cs` | Hidden window, message loop, tray events, settings, help, shutdown. |
 | `KeyboardHook.cs` | Low-level keyboard hook, trigger classification, key capture during sessions. |
 | `MouseHook.cs` | Cancels hints when the mouse is clicked. |
-| `TypingGuard.cs` | Decides whether `Shift+F` should type a capital F instead of opening hints. |
+| `TypingGuard.cs` | Decides whether `Shift+F` and global shortcuts should type instead, using a warm UIA worker and a short pass-through cache. |
 | `UiaScanner.cs` | Raw COM UIA scan of visible windows with cached properties. |
 | `Native/Uia.cs` | Hand-written UI Automation COM vtable calls for NativeAOT. |
 | `DesktopIconScanner.cs` | Reads desktop icons from the Explorer list view and returns click targets. |
@@ -41,7 +41,8 @@ These notes cover how the current build is put together and why.
 - **Grid:** covers the active monitor because it draws a dim layer and grid lines. Up to 196 cells, two-character labels.
 - **Global shortcuts:** `j`/`k` send a mouse-wheel notch to the foreground window, `H`/`L` send `Alt+Left`/`Alt+Right`, and `gi` scans the foreground window for the first visible enabled edit/combo control and clicks it. All three pass through when typing, paused, or in a skipped process. A lone `g` is replayed after 600 ms if `i` doesn't follow.
 - **Right-click:** hold `Shift` while typing a hint label, or press `R` (or `Shift+Enter`/`Shift+Space`) in nudge mode.
-- **Typing guard:** `Shift+F` passes through when the foreground process is skipped, the focused element is an edit/combo/data item control, or the legacy focus class is an edit control. The UIA lookup waits at most 80 ms; a timeout passes the key through.
+- **File Explorer:** hinting a `ListItem` or `DataItem` in a `CabinetWClass` or `ExploreWClass` window double-clicks it, so files and folders open instead of only getting selected.
+- **Typing guard:** `Shift+F` and global shortcuts pass through when the foreground process is skipped, the focused element is an edit/combo/data item control, or the legacy focus class is an edit control. The UIA lookup runs on a worker thread that keeps a UI Automation client warm and waits at most 80 ms; a pass-through result is cached for 300 ms per foreground window so typing doesn't pay for UIA on every key.
 - **Skips:** browsers are skipped by default. Any skipped process is excluded from scanning for every trigger, including `Alt+;`.
 - **Cancel:** `Esc`, a mouse button press, or a foreground window change ends the session. The mouse click still reaches the app.
 

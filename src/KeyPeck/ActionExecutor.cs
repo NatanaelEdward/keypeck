@@ -216,6 +216,12 @@ internal sealed class ActionExecutor
                 return;
             }
 
+            if ((target.ControlTypeName is "ListItem" or "DataItem") && IsExplorerWindow(target.WindowHandle))
+            {
+                NativeMethods.DoubleClick(target.ClickX, target.ClickY);
+                return;
+            }
+
             if (!isForeground)
             {
                 NativeMethods.LeftClick(target.ClickX, target.ClickY);
@@ -238,6 +244,12 @@ internal sealed class ActionExecutor
         catch
         {
         }
+    }
+
+    private static bool IsExplorerWindow(IntPtr hwnd)
+    {
+        var className = NativeMethods.GetClassName(hwnd);
+        return className is "CabinetWClass" or "ExploreWClass";
     }
 
     private static bool TryPatternAction(int x, int y)

@@ -21,6 +21,7 @@ internal sealed class App : IDisposable
     private HintController? _controller;
     private OverlayManager? _overlays;
     private MouseHook? _mouseHook;
+    private TypingGuard? _typingGuard;
     private bool _paused;
 
     public int Run(bool openSettings = false)
@@ -49,7 +50,7 @@ internal sealed class App : IDisposable
         _settingsStore = new SettingsStore(SettingsStore.GetDefaultPath());
         _settings = _settingsStore.Load();
 
-        var typingGuard = new TypingGuard(() => _settings);
+        _typingGuard = new TypingGuard(() => _settings);
         var scanner = new UiaScanner(() => _settings);
         var executor = new ActionExecutor();
         _overlays = new OverlayManager();
@@ -60,7 +61,7 @@ internal sealed class App : IDisposable
         {
             IsPaused = () => _controller?.IsPaused ?? true,
             IsOverlayActive = () => _controller?.IsActive ?? false,
-            ShouldPassShortcutKeys = typingGuard.ShouldPassShortcut,
+            ShouldPassShortcutKeys = _typingGuard.ShouldPassShortcut,
             ShiftFEnabled = () => _settings.UseShiftF,
             AltSemicolonEnabled = () => _settings.UseAltSemicolon,
         };
@@ -102,6 +103,8 @@ internal sealed class App : IDisposable
     {
         _hook?.Dispose();
         _hook = null;
+        _typingGuard?.Dispose();
+        _typingGuard = null;
         _controller?.Dispose();
         _controller = null;
         _overlays?.Dispose();

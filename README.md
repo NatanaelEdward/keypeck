@@ -46,7 +46,7 @@ These work when you're not typing in a text field, KeyPeck isn't paused, and the
 
 Labels are the same length across one screen: 1 character for up to 14 targets, 2 characters for up to 196, and 3 above that. A letter that matches nothing cancels hints.
 
-Desktop shortcuts work too. A normal label opens the shortcut with a double-click. `Shift` + label opens its right-click menu.
+Desktop shortcuts work too. A normal label opens the shortcut with a double-click. `Shift` + label opens its right-click menu. Files and folders in File Explorer open with a double-click when you type their label, the same way desktop shortcuts do.
 
 ### Grid mode
 
