@@ -78,6 +78,39 @@ internal sealed class HintController : IDisposable
         _dispatcher.Post(Cancel);
     }
 
+    public void RequestScroll(bool down)
+    {
+        _dispatcher.Post(() =>
+        {
+            if (_state == State.Idle && !_paused)
+            {
+                _executor.Scroll(down);
+            }
+        });
+    }
+
+    public void RequestNavigate(bool back)
+    {
+        _dispatcher.Post(() =>
+        {
+            if (_state == State.Idle && !_paused)
+            {
+                _executor.Navigate(back);
+            }
+        });
+    }
+
+    public void RequestFocusInput()
+    {
+        _dispatcher.Post(() =>
+        {
+            if (_state == State.Idle && !_paused)
+            {
+                _ = _executor.FocusFirstInputAsync();
+            }
+        });
+    }
+
     public void HandleHookKey(int vkCode)
     {
         if (IsActive)

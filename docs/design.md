@@ -38,6 +38,7 @@ These notes cover how the current build is put together and why.
 - **Occlusion:** a target is kept only if `WindowFromPoint` at its center or a quarter point resolves to the same top-level window.
 - **Hints:** the overlay window covers only the bounding box of the badges, not the whole monitor.
 - **Grid:** covers the active monitor because it draws a dim layer and grid lines. Up to 196 cells, two-character labels.
+- **Global shortcuts:** `j`/`k` send a mouse-wheel notch to the foreground window, `H`/`L` send `Alt+Left`/`Alt+Right`, and `gi` scans the foreground window for the first visible enabled edit/combo control and clicks it. All three pass through when typing, paused, or in a skipped process. A lone `g` is replayed after 600 ms if `i` doesn't follow.
 - **Right-click:** hold `Shift` while typing a hint label, or press `R` (or `Shift+Enter`/`Shift+Space`) in nudge mode.
 - **Typing guard:** `Shift+F` passes through when the foreground process is skipped, the focused element is an edit/combo/data item control, or the legacy focus class is an edit control. The UIA lookup waits at most 80 ms; a timeout passes the key through.
 - **Skips:** browsers are skipped by default. Any skipped process is excluded from scanning for every trigger, including `Alt+;`.

@@ -16,7 +16,7 @@ internal sealed class TypingGuard
         _getSettings = getSettings;
     }
 
-    public bool ShouldPassShiftF()
+    public bool ShouldPassShortcut()
     {
         var foreground = NativeMethods.GetForegroundWindow();
         if (foreground == IntPtr.Zero)

@@ -60,7 +60,7 @@ internal sealed class App : IDisposable
         {
             IsPaused = () => _controller?.IsPaused ?? true,
             IsOverlayActive = () => _controller?.IsActive ?? false,
-            ShouldPassShiftF = typingGuard.ShouldPassShiftF,
+            ShouldPassShortcutKeys = typingGuard.ShouldPassShortcut,
             ShiftFEnabled = () => _settings.UseShiftF,
             AltSemicolonEnabled = () => _settings.UseAltSemicolon,
         };
@@ -68,6 +68,11 @@ internal sealed class App : IDisposable
         _hook.AltSemicolonTriggered += () => _controller?.RequestHintMode();
         _hook.PauseHotkeyTriggered += () => _dispatcher.Post(TogglePause);
         _hook.OverlayKeyDown += vk => _controller?.HandleHookKey(vk);
+        _hook.ScrollDown += () => _controller?.RequestScroll(true);
+        _hook.ScrollUp += () => _controller?.RequestScroll(false);
+        _hook.GoBack += () => _controller?.RequestNavigate(true);
+        _hook.GoForward += () => _controller?.RequestNavigate(false);
+        _hook.FocusInput += () => _controller?.RequestFocusInput();
         _hook.Start();
 
         _tray = new TrayIcon(_hwnd);
@@ -235,6 +240,7 @@ internal sealed class App : IDisposable
         NativeMethods.MessageBoxW(
             _hwnd,
             "Shift+F (when not typing in a text field) or Alt+; shows hint labels on clickable things.\n\n" +
+            "Outside hints: j and k scroll, g then i focuses the first text input, H goes back, L goes forward.\n\n" +
             "Type a label to click it. Hold Shift while typing the label to right-click instead. Esc cancels. Backspace removes a typed character.\n\n" +
             "Press ; while hints are up, or when nothing is found, to switch to grid mode. " +
             "Type the cell label, nudge with arrow keys or h/j/k/l (Shift = 50 px, Alt = 1 px), " +

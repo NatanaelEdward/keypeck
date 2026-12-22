@@ -70,6 +70,10 @@ internal static partial class NativeMethods
     public const uint MOUSEEVENTF_LEFTUP = 0x0004;
     public const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
     public const uint MOUSEEVENTF_RIGHTUP = 0x0010;
+    public const uint MOUSEEVENTF_WHEEL = 0x0800;
+    public const uint KEYEVENTF_KEYUP = 0x0002;
+
+    public static readonly IntPtr SyntheticExtraInfo = new(0x4B455950);
 
     public const int SM_XVIRTUALSCREEN = 76;
     public const int SM_YVIRTUALSCREEN = 77;
@@ -166,6 +170,9 @@ internal static partial class NativeMethods
     {
         [FieldOffset(0)]
         public MOUSEINPUT mi;
+
+        [FieldOffset(0)]
+        public KEYBDINPUT ki;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -174,6 +181,16 @@ internal static partial class NativeMethods
         public int dx;
         public int dy;
         public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KEYBDINPUT
+    {
+        public ushort wVk;
+        public ushort wScan;
         public uint dwFlags;
         public uint time;
         public IntPtr dwExtraInfo;
@@ -408,5 +425,47 @@ internal static partial class NativeMethods
         inputs[1].type = INPUT_MOUSE;
         inputs[1].U.mi.dwFlags = MOUSEEVENTF_RIGHTUP;
         SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+    }
+
+    public static void MouseWheel(int delta)
+    {
+        var inputs = new INPUT[1];
+        inputs[0].type = INPUT_MOUSE;
+        inputs[0].U.mi.dwFlags = MOUSEEVENTF_WHEEL;
+        inputs[0].U.mi.mouseData = unchecked((uint)delta);
+        SendInput(1, inputs, Marshal.SizeOf<INPUT>());
+    }
+
+    public static void ReplayKey(ushort vk)
+    {
+        var inputs = new INPUT[2];
+        inputs[0].type = 1;
+        inputs[0].U.ki.wVk = vk;
+        inputs[0].U.ki.dwExtraInfo = SyntheticExtraInfo;
+        inputs[1].type = 1;
+        inputs[1].U.ki.wVk = vk;
+        inputs[1].U.ki.dwFlags = KEYEVENTF_KEYUP;
+        inputs[1].U.ki.dwExtraInfo = SyntheticExtraInfo;
+        SendInput(2, inputs, Marshal.SizeOf<INPUT>());
+    }
+
+    public static void SendKeyCombo(ushort modifierVk, ushort keyVk)
+    {
+        var inputs = new INPUT[4];
+        inputs[0].type = 1;
+        inputs[0].U.ki.wVk = modifierVk;
+        inputs[0].U.ki.dwExtraInfo = SyntheticExtraInfo;
+        inputs[1].type = 1;
+        inputs[1].U.ki.wVk = keyVk;
+        inputs[1].U.ki.dwExtraInfo = SyntheticExtraInfo;
+        inputs[2].type = 1;
+        inputs[2].U.ki.wVk = keyVk;
+        inputs[2].U.ki.dwFlags = KEYEVENTF_KEYUP;
+        inputs[2].U.ki.dwExtraInfo = SyntheticExtraInfo;
+        inputs[3].type = 1;
+        inputs[3].U.ki.wVk = modifierVk;
+        inputs[3].U.ki.dwFlags = KEYEVENTF_KEYUP;
+        inputs[3].U.ki.dwExtraInfo = SyntheticExtraInfo;
+        SendInput(4, inputs, Marshal.SizeOf<INPUT>());
     }
 }

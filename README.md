@@ -20,6 +20,16 @@ To start it with Windows, put a shortcut to `KeyPeck.exe` in `shell:startup`.
 
 ## How to use
 
+### Global shortcuts
+
+These work when you're not typing in a text field, KeyPeck isn't paused, and the app isn't on the skip list. Browsers are skipped by default, so Vimium handles these inside Chrome and Edge.
+
+| Keys | Action |
+|---|---|
+| `j` / `k` | Scroll down / up in the foreground window. |
+| `g` then `i` | Focus the first text input in the foreground window. |
+| `H` / `L` | Go back / forward (`Alt+Left` / `Alt+Right`). |
+
 ### Hints
 
 | Keys | Action |
