@@ -84,7 +84,7 @@ internal sealed class HintController : IDisposable
         {
             if (_state == State.Idle && !_paused)
             {
-                _ = Task.Run(() => _executor.Scroll(down, center));
+                _executor.Scroll(down, center);
             }
         });
     }

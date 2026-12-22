@@ -5,7 +5,14 @@ namespace KeyPeck;
 
 internal sealed class ActionExecutor
 {
+    private const int CursorRestoreDelayMs = 250;
     private readonly object _scrollLock = new();
+    private bool _cursorParked;
+    private IntPtr _parkedForeground;
+    private NativeMethods.POINT _originalCursor;
+    private NativeMethods.POINT _parkedCursor;
+    private long _lastScrollTicks;
+    private int _parkGeneration;
 
     public Task ExecuteAsync(HintTarget target, bool isForeground, bool rightClick = false, bool singleClick = false) =>
         Task.Factory.StartNew(
@@ -26,29 +33,90 @@ internal sealed class ActionExecutor
                     return;
                 }
 
-                var restoreCursor = false;
-                NativeMethods.GetCursorPos(out var original);
+                NativeMethods.GetCursorPos(out var cursor);
+                if (_cursorParked && (cursor.X != _parkedCursor.X || cursor.Y != _parkedCursor.Y))
+                {
+                    _cursorParked = false;
+                }
+                else if (_cursorParked && foreground != _parkedForeground)
+                {
+                    NativeMethods.SetCursorPos(_originalCursor.X, _originalCursor.Y);
+                    NativeMethods.GetCursorPos(out cursor);
+                    _cursorParked = false;
+                }
+
                 if (NativeMethods.GetWindowRect(foreground, out var rect))
                 {
-                    var inside = original.X >= rect.Left && original.X < rect.Right && original.Y >= rect.Top && original.Y < rect.Bottom;
+                    var inside = cursor.X >= rect.Left && cursor.X < rect.Right && cursor.Y >= rect.Top && cursor.Y < rect.Bottom;
                     if (center || !inside)
                     {
-                        NativeMethods.SetCursorPos(rect.Left + (rect.Right - rect.Left) / 2, rect.Top + (rect.Bottom - rect.Top) / 2);
-                        restoreCursor = true;
-                        Thread.Sleep(20);
+                        if (!_cursorParked)
+                        {
+                            var parked = new NativeMethods.POINT
+                            {
+                                X = rect.Left + (rect.Right - rect.Left) / 2,
+                                Y = rect.Top + (rect.Bottom - rect.Top) / 2,
+                            };
+                            ParkCursor(foreground, cursor, parked);
+                            NativeMethods.SetCursorPos(parked.X, parked.Y);
+                            Thread.Sleep(20);
+                        }
                     }
                 }
 
-                NativeMethods.MouseWheel(down ? -120 : 120);
-                if (restoreCursor)
+                if (_cursorParked)
                 {
-                    Thread.Sleep(40);
-                    NativeMethods.SetCursorPos(original.X, original.Y);
+                    _lastScrollTicks = Environment.TickCount64;
                 }
+
+                NativeMethods.MouseWheel(down ? -120 : 120);
             }
             catch
             {
             }
+        }
+    }
+
+    private void ParkCursor(IntPtr foreground, NativeMethods.POINT original, NativeMethods.POINT parked)
+    {
+        _cursorParked = true;
+        _parkedForeground = foreground;
+        _originalCursor = original;
+        _parkedCursor = parked;
+        _lastScrollTicks = Environment.TickCount64;
+        var generation = ++_parkGeneration;
+        _ = Task.Run(() => RestoreCursorWhenIdle(generation));
+    }
+
+    private void RestoreCursorWhenIdle(int generation)
+    {
+        while (true)
+        {
+            int wait;
+            lock (_scrollLock)
+            {
+                if (!_cursorParked || generation != _parkGeneration)
+                {
+                    return;
+                }
+
+                var remaining = CursorRestoreDelayMs - (Environment.TickCount64 - _lastScrollTicks);
+                if (remaining <= 0)
+                {
+                    NativeMethods.GetCursorPos(out var current);
+                    if (current.X == _parkedCursor.X && current.Y == _parkedCursor.Y)
+                    {
+                        NativeMethods.SetCursorPos(_originalCursor.X, _originalCursor.Y);
+                    }
+
+                    _cursorParked = false;
+                    return;
+                }
+
+                wait = (int)Math.Min(remaining, 50);
+            }
+
+            Thread.Sleep(wait);
         }
     }
 
