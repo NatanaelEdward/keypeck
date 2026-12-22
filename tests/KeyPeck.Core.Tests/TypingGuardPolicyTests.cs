@@ -23,6 +23,18 @@ public class TypingGuardPolicyTests
     }
 
     [Fact]
+    public void ShouldPassThrough_EditableDocument_Passes()
+    {
+        Assert.True(TypingGuardPolicy.ShouldPassThrough(new FocusSnapshot(FocusKind.Document, null, EditableDocument: true)));
+    }
+
+    [Fact]
+    public void ShouldPassThrough_ReadOnlyDocument_DoesNotPass()
+    {
+        Assert.False(TypingGuardPolicy.ShouldPassThrough(new FocusSnapshot(FocusKind.Document, null, EditableDocument: false)));
+    }
+
+    [Fact]
     public void ShouldPassThrough_UnknownKind_Passes()
     {
         Assert.True(TypingGuardPolicy.ShouldPassThrough(new FocusSnapshot(FocusKind.Unknown, null)));
@@ -37,6 +49,12 @@ public class TypingGuardPolicyTests
     [Theory]
     [InlineData("Edit")]
     [InlineData("RichEdit20W")]
+    [InlineData("RichEditD2DPT")]
+    [InlineData("RichEdit60W")]
+    [InlineData("_WwG")]
+    [InlineData("TEdit")]
+    [InlineData("TMemo")]
+    [InlineData("TRichEdit")]
     [InlineData("Scintilla")]
     [InlineData("WindowsForms10.EDIT.app.0.141b42a_r8_ad1")]
     [InlineData("richedit50w")]
@@ -61,6 +79,9 @@ public class TypingGuardPolicyTests
     [InlineData("RichEdit20A", true)]
     [InlineData("RichEdit20W", true)]
     [InlineData("RichEdit50W", true)]
+    [InlineData("RichEditD2DPT", true)]
+    [InlineData("RichEdit60W", true)]
+    [InlineData("_WwG", true)]
     [InlineData("Scintilla", true)]
     [InlineData("WindowsForms10.EDIT.app.0.141b42a_r8_ad1", true)]
     [InlineData("Chrome_WidgetWin_1", false)]
@@ -69,5 +90,20 @@ public class TypingGuardPolicyTests
     public void IsLegacyEditClass_ClassifiesKnownClasses(string? className, bool expected)
     {
         Assert.Equal(expected, TypingGuardPolicy.IsLegacyEditClass(className));
+    }
+
+    [Theory]
+    [InlineData(FocusKind.Edit, null, false, true)]
+    [InlineData(FocusKind.ComboBox, null, false, true)]
+    [InlineData(FocusKind.Document, null, true, true)]
+    [InlineData(FocusKind.Document, null, false, false)]
+    [InlineData(FocusKind.Other, "RichEditD2DPT", false, true)]
+    [InlineData(FocusKind.DataItem, null, false, false)]
+    [InlineData(FocusKind.Unknown, null, false, false)]
+    [InlineData(FocusKind.Button, null, false, false)]
+    public void IsEditableText_OnlyTextEntryFocus(FocusKind kind, string? legacyClass, bool editableDocument, bool expected)
+    {
+        var snapshot = new FocusSnapshot(kind, legacyClass, EditableDocument: editableDocument);
+        Assert.Equal(expected, TypingGuardPolicy.IsEditableText(snapshot));
     }
 }

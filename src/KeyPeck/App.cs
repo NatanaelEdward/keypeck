@@ -64,6 +64,7 @@ internal sealed class App : IDisposable
             IsOverlayActive = () => _controller?.IsActive ?? false,
             ShouldPassShortcutKeys = _typingGuard.ShouldPassShortcut,
             ShouldPassUnconditionalShortcut = _typingGuard.ShouldSkipShortcut,
+            EscapePressed = _typingGuard.HandleEscape,
             ShiftFEnabled = () => _settings.UseShiftF,
             AltSemicolonEnabled = () => _settings.UseAltSemicolon,
         };
@@ -272,7 +273,8 @@ internal sealed class App : IDisposable
     {
         NativeMethods.MessageBoxW(
             _hwnd,
-            "Shift+F (when not typing in a text field) or Alt+; shows hint labels on clickable things.\n\n" +
+            "Shift+F (when not typing in a text field) or Alt+; shows hint labels on clickable things. " +
+            "In a text field, Esc leaves the field so Shift+F works; Esc still reaches the app first.\n\n" +
             "Outside hints: j and k scroll, or Alt+J and Alt+K scroll even while typing in a text field. g then i focuses the first text input, H goes back, L goes forward.\n\n" +
             "Type a label to click it. Hold Shift while typing the label to right-click instead, or hold Alt to single-click (selects a file instead of opening it). Esc cancels. Backspace removes a typed character.\n\n" +
             "Press ; while hints are up, or when nothing is found, to switch to grid mode. " +

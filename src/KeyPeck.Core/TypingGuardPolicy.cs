@@ -11,7 +11,11 @@ public enum FocusKind
     Other,
 }
 
-public readonly record struct FocusSnapshot(FocusKind Kind, string? LegacyClassName, bool TimedOut = false);
+public readonly record struct FocusSnapshot(
+    FocusKind Kind,
+    string? LegacyClassName,
+    bool TimedOut = false,
+    bool EditableDocument = false);
 
 public static class TypingGuardPolicy
 {
@@ -22,7 +26,13 @@ public static class TypingGuardPolicy
         "RichEdit20A",
         "RichEdit20W",
         "RichEdit50W",
+        "RichEdit60W",
+        "RichEditD2DPT",
         "Scintilla",
+        "_WwG",
+        "TEdit",
+        "TMemo",
+        "TRichEdit",
     };
 
     public static bool ShouldPassThrough(FocusSnapshot snapshot)
@@ -33,6 +43,31 @@ public static class TypingGuardPolicy
         }
 
         if (snapshot.Kind is FocusKind.Unknown or FocusKind.Edit or FocusKind.ComboBox or FocusKind.DataItem)
+        {
+            return true;
+        }
+
+        if (snapshot.Kind == FocusKind.Document && snapshot.EditableDocument)
+        {
+            return true;
+        }
+
+        return IsLegacyEditClass(snapshot.LegacyClassName);
+    }
+
+    public static bool IsEditableText(FocusSnapshot snapshot)
+    {
+        if (snapshot.TimedOut)
+        {
+            return false;
+        }
+
+        if (snapshot.Kind is FocusKind.Edit or FocusKind.ComboBox)
+        {
+            return true;
+        }
+
+        if (snapshot.Kind == FocusKind.Document && snapshot.EditableDocument)
         {
             return true;
         }

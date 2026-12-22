@@ -19,12 +19,13 @@ internal sealed class KeyboardHook : IDisposable
     private readonly ManualResetEventSlim _ready = new(false);
     private readonly HashSet<int> _pressed = new();
     private readonly Dictionary<int, bool> _scrollRepeats = new();
-    private readonly HashSet<int> _overlayPressed = new();
+    private readonly HashSet<int> _suppressed = new();
     private IntPtr _hook;
     private Thread? _thread;
     private uint _threadId;
     private int _latchedVk;
     private bool _pendingG;
+    private IntPtr _pendingGForeground;
     private UIntPtr _pendingGTimerId;
     private bool _disposed;
 
@@ -40,6 +41,8 @@ internal sealed class KeyboardHook : IDisposable
     public Func<bool>? ShouldPassShortcutKeys { get; set; }
 
     public Func<bool>? ShouldPassUnconditionalShortcut { get; set; }
+
+    public Action? EscapePressed { get; set; }
 
     public Func<bool>? ShiftFEnabled { get; set; }
 
@@ -119,7 +122,13 @@ internal sealed class KeyboardHook : IDisposable
             NativeMethods.GetModuleHandleW(null),
             0);
         DebugLog.Write($"KeyboardHook installed handle={_hook} error={Marshal.GetLastWin32Error()}");
-        _ready.Set();
+        try
+        {
+            _ready.Set();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
 
         while (NativeMethods.GetMessageW(out var message, IntPtr.Zero, 0, 0) > 0)
         {
@@ -199,14 +208,16 @@ internal sealed class KeyboardHook : IDisposable
         {
             _pressed.Add(vk);
             _scrollRepeats.Remove(vk);
-            _overlayPressed.Remove(vk);
+            _suppressed.Remove(vk);
         }
 
         if (IsOverlayActive?.Invoke() == true)
         {
-            if (TriggerPolicy.IsPauseHotkey(vk, ShiftDown, CtrlDown, AltDown, WinDown, isRepeat))
+            if (vk == NativeMethods.VK_F12
+                && TriggerPolicy.IsPauseHotkey(vk, ShiftDown, CtrlDown, AltDown, WinDown, isRepeat))
             {
                 _latchedVk = vk;
+                _suppressed.Add(vk);
                 Raise(PauseHotkeyTriggered);
                 return Suppress();
             }
@@ -218,7 +229,7 @@ internal sealed class KeyboardHook : IDisposable
 
             if (!isRepeat)
             {
-                _overlayPressed.Add(vk);
+                _suppressed.Add(vk);
                 try
                 {
                     OverlayKeyDown?.Invoke(vk, ShiftDown, AltDown);
@@ -244,14 +255,22 @@ internal sealed class KeyboardHook : IDisposable
             {
                 ClearPendingG();
                 _latchedVk = vk;
-                DebugLog.Write("shortcut focusInput");
+                _suppressed.Add(vk);
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write("shortcut focusInput");
+                }
+
                 Raise(FocusInput);
                 return Suppress();
             }
 
             ClearPendingG();
             NativeMethods.ReplayKey((ushort)VkG);
-            DebugLog.Write("pending g replayed");
+            if (DebugLog.Enabled)
+            {
+                DebugLog.Write("pending g replayed");
+            }
         }
 
         if (isRepeat)
@@ -269,60 +288,99 @@ internal sealed class KeyboardHook : IDisposable
             return vk == _latchedVk ? Suppress() : PassThrough(wParam, lParam);
         }
 
+        if (vk == NativeMethods.VK_ESCAPE)
+        {
+            if (!paused && !ShiftDown && !CtrlDown && !AltDown && !WinDown)
+            {
+                EscapePressed?.Invoke();
+            }
+
+            return PassThrough(wParam, lParam);
+        }
+
+        if (!IsShortcutKey(vk))
+        {
+            return PassThrough(wParam, lParam);
+        }
+
+        var shift = ShiftDown;
+        var ctrl = CtrlDown;
+        var alt = AltDown;
+        var win = WinDown;
         var action = TriggerPolicy.Classify(
             vk,
-            ShiftDown,
-            CtrlDown,
-            AltDown,
-            WinDown,
+            shift,
+            ctrl,
+            alt,
+            win,
             repeat: false,
             paused,
-            ShiftFEnabled?.Invoke() ?? true,
-            AltSemicolonEnabled?.Invoke() ?? true);
-        if (action != TriggerAction.None)
+            vk == NativeMethods.VK_F && (ShiftFEnabled?.Invoke() ?? true),
+            vk == NativeMethods.VK_OEM_1 && (AltSemicolonEnabled?.Invoke() ?? true));
+        if (action != TriggerAction.None && DebugLog.Enabled)
         {
-            DebugLog.Write($"Hook action={action} vk=0x{vk:X2} shift={ShiftDown} ctrl={CtrlDown} alt={AltDown} win={WinDown} paused={paused}");
+            DebugLog.Write($"Hook action={action} vk=0x{vk:X2} shift={shift} ctrl={ctrl} alt={alt} win={win} paused={paused}");
         }
 
         switch (action)
         {
             case TriggerAction.PauseToggle:
                 _latchedVk = vk;
+                _suppressed.Add(vk);
                 Raise(PauseHotkeyTriggered);
                 return Suppress();
 
             case TriggerAction.AltSemicolon:
                 _latchedVk = vk;
+                _suppressed.Add(vk);
                 Raise(AltSemicolonTriggered);
                 return Suppress();
 
             case TriggerAction.ShiftF:
                 if (ShouldPassShortcutKeys?.Invoke() == true)
                 {
-                    DebugLog.Write("ShiftF pass-through");
+                    if (DebugLog.Enabled)
+                    {
+                        DebugLog.Write("ShiftF pass-through");
+                    }
+
                     return PassThrough(wParam, lParam);
                 }
 
                 _latchedVk = vk;
-                DebugLog.Write("ShiftF trigger");
+                _suppressed.Add(vk);
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write("ShiftF trigger");
+                }
+
                 Raise(ShiftFTriggered);
                 return Suppress();
         }
 
         if (!paused)
         {
-            if (!ShiftDown && !CtrlDown && !AltDown && !WinDown)
+            if (!shift && !ctrl && !alt && !win)
             {
-                if ((vk is VkJ or VkK))
+                if (vk is VkJ or VkK)
                 {
                     if (ShouldPassShortcutKeys?.Invoke() == true)
                     {
-                        DebugLog.Write("scroll pass-through");
+                        if (DebugLog.Enabled)
+                        {
+                            DebugLog.Write("scroll pass-through");
+                        }
+
                         return PassThrough(wParam, lParam);
                     }
 
                     _scrollRepeats[vk] = false;
-                    DebugLog.Write(vk == VkJ ? "shortcut scrollDown" : "shortcut scrollUp");
+                    _suppressed.Add(vk);
+                    if (DebugLog.Enabled)
+                    {
+                        DebugLog.Write(vk == VkJ ? "shortcut scrollDown" : "shortcut scrollUp");
+                    }
+
                     RaiseScroll(vk == VkJ, false);
                     return Suppress();
                 }
@@ -331,49 +389,82 @@ internal sealed class KeyboardHook : IDisposable
                 {
                     if (ShouldPassShortcutKeys?.Invoke() == true)
                     {
-                        DebugLog.Write("g pass-through");
+                        if (DebugLog.Enabled)
+                        {
+                            DebugLog.Write("g pass-through");
+                        }
+
                         return PassThrough(wParam, lParam);
                     }
 
                     _pendingG = true;
                     _latchedVk = vk;
+                    _pendingGForeground = NativeMethods.GetForegroundWindow();
                     _pendingGTimerId = NativeMethods.SetTimer(IntPtr.Zero, UIntPtr.Zero, PendingGTimeoutMs, IntPtr.Zero);
                     if (_pendingGTimerId == UIntPtr.Zero)
                     {
                         _pendingG = false;
                         _latchedVk = 0;
+                        _suppressed.Add(vk);
                         NativeMethods.ReplayKey((ushort)VkG);
-                        DebugLog.Write("pending g timer failed; replayed");
+                        if (DebugLog.Enabled)
+                        {
+                            DebugLog.Write("pending g timer failed; replayed");
+                        }
+
                         return Suppress();
                     }
 
-                    DebugLog.Write("pending g");
+                    _suppressed.Add(vk);
+                    if (DebugLog.Enabled)
+                    {
+                        DebugLog.Write("pending g");
+                    }
+
                     return Suppress();
                 }
             }
-            else if (ShiftDown && !CtrlDown && !AltDown && !WinDown && vk is VkH or VkL)
+            else if (shift && !ctrl && !alt && !win && vk is VkH or VkL)
             {
                 if (ShouldPassShortcutKeys?.Invoke() == true)
                 {
-                    DebugLog.Write("back/forward pass-through");
+                    if (DebugLog.Enabled)
+                    {
+                        DebugLog.Write("back/forward pass-through");
+                    }
+
                     return PassThrough(wParam, lParam);
                 }
 
                 _latchedVk = vk;
-                DebugLog.Write(vk == VkH ? "shortcut goBack" : "shortcut goForward");
+                _suppressed.Add(vk);
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write(vk == VkH ? "shortcut goBack" : "shortcut goForward");
+                }
+
                 Raise(vk == VkH ? GoBack : GoForward);
                 return Suppress();
             }
-            else if (AltDown && !CtrlDown && !ShiftDown && !WinDown && (vk is VkJ or VkK))
+            else if (alt && !ctrl && !shift && !win && vk is VkJ or VkK)
             {
                 if (ShouldPassUnconditionalShortcut?.Invoke() == true)
                 {
-                    DebugLog.Write("centered scroll pass-through");
+                    if (DebugLog.Enabled)
+                    {
+                        DebugLog.Write("centered scroll pass-through");
+                    }
+
                     return PassThrough(wParam, lParam);
                 }
 
                 _scrollRepeats[vk] = true;
-                DebugLog.Write(vk == VkJ ? "shortcut centeredScrollDown" : "shortcut centeredScrollUp");
+                _suppressed.Add(vk);
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write(vk == VkJ ? "shortcut centeredScrollDown" : "shortcut centeredScrollUp");
+                }
+
                 RaiseScroll(vk == VkJ, true);
                 return Suppress();
             }
@@ -381,6 +472,12 @@ internal sealed class KeyboardHook : IDisposable
 
         return PassThrough(wParam, lParam);
     }
+
+    private static bool IsShortcutKey(int vk) =>
+        vk is VkG or VkH or VkJ or VkK or VkL
+        || vk == NativeMethods.VK_F
+        || vk == NativeMethods.VK_OEM_1
+        || vk == NativeMethods.VK_F12;
 
     private IntPtr HandleKeyUp(int vk, IntPtr wParam, IntPtr lParam)
     {
@@ -391,7 +488,7 @@ internal sealed class KeyboardHook : IDisposable
             _latchedVk = 0;
         }
 
-        if (_overlayPressed.Remove(vk))
+        if (_suppressed.Remove(vk))
         {
             return Suppress();
         }
@@ -406,14 +503,35 @@ internal sealed class KeyboardHook : IDisposable
             return;
         }
 
+        var sameForeground = _pendingGForeground != IntPtr.Zero
+            && NativeMethods.GetForegroundWindow() == _pendingGForeground;
         ClearPendingG();
+        if (_latchedVk == VkG)
+        {
+            _latchedVk = 0;
+        }
+
+        if (!sameForeground)
+        {
+            if (DebugLog.Enabled)
+            {
+                DebugLog.Write("pending g dropped after foreground change");
+            }
+
+            return;
+        }
+
         NativeMethods.ReplayKey((ushort)VkG);
-        DebugLog.Write("pending g timeout replay");
+        if (DebugLog.Enabled)
+        {
+            DebugLog.Write("pending g timeout replay");
+        }
     }
 
     private void ClearPendingG()
     {
         _pendingG = false;
+        _pendingGForeground = IntPtr.Zero;
         if (_pendingGTimerId != UIntPtr.Zero)
         {
             NativeMethods.KillTimer(IntPtr.Zero, _pendingGTimerId);

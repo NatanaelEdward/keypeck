@@ -4,7 +4,7 @@ namespace KeyPeck;
 
 internal static class DebugLog
 {
-    private static readonly bool Enabled = Environment.GetEnvironmentVariable("KEYPECK_DEBUG") == "1";
+    public static readonly bool Enabled = Environment.GetEnvironmentVariable("KEYPECK_DEBUG") == "1";
     private static readonly string LogPath = Path.Combine(Path.GetTempPath(), "KeyPeck-debug.log");
 
     public static void Write(string message)

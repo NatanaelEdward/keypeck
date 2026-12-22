@@ -177,9 +177,14 @@ internal sealed class ActionExecutor
             UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_BoundingRectanglePropertyId);
             UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_IsEnabledPropertyId);
             UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_IsOffscreenPropertyId);
-            UiaClient.CacheSetElementMode(cache, AutomationElementMode.AutomationElementMode_None);
+            UiaClient.CacheSetElementMode(cache, AutomationElementMode.AutomationElementMode_Full);
 
-            foreach (var controlTypeId in new[] { UIA_ControlTypeIds.UIA_EditControlTypeId, UIA_ControlTypeIds.UIA_ComboBoxControlTypeId })
+            foreach (var controlTypeId in new[]
+            {
+                UIA_ControlTypeIds.UIA_EditControlTypeId,
+                UIA_ControlTypeIds.UIA_ComboBoxControlTypeId,
+                UIA_ControlTypeIds.UIA_DocumentControlTypeId,
+            })
             {
                 condition = uia.CreatePropertyCondition(UIA_PropertyIds.UIA_ControlTypePropertyId, controlTypeId);
                 elements = condition == IntPtr.Zero
@@ -205,6 +210,12 @@ internal sealed class ActionExecutor
                         if (element == IntPtr.Zero
                             || UiaClient.GetCachedIsEnabled(element) == 0
                             || UiaClient.GetCachedIsOffscreen(element) != 0)
+                        {
+                            continue;
+                        }
+
+                        if (controlTypeId == UIA_ControlTypeIds.UIA_DocumentControlTypeId
+                            && !IsEditableDocument(element))
                         {
                             continue;
                         }
@@ -260,6 +271,28 @@ internal sealed class ActionExecutor
             ComRelease.Release(condition);
             ComRelease.Release(cache);
             ComRelease.Release(root);
+        }
+    }
+
+    private static bool IsEditableDocument(IntPtr element)
+    {
+        var pattern = UiaClient.GetCurrentPattern(element, UIA_PatternIds.UIA_ValuePatternId);
+        if (pattern == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        try
+        {
+            return UiaClient.TryGetValueIsReadOnly(pattern, out var isReadOnly) && !isReadOnly;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            ComRelease.Release(pattern);
         }
     }
 

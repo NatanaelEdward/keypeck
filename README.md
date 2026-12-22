@@ -24,6 +24,8 @@ To start it with Windows, tick **Start KeyPeck with Windows** in Settings, or pu
 
 These work when you're not typing in a text field, KeyPeck isn't paused, and the app isn't on the skip list. Browsers are skipped by default, so Vimium handles these inside Chrome and Edge. If you're in a text field and want to scroll, use `Alt+J` / `Alt+K`, which scrolls at the center of the foreground window.
 
+When a text field has focus, keys type normally (`Shift+F` types `F`). Press `Esc` to leave the field; the app still receives `Esc` first, then KeyPeck moves focus out of the field so shortcuts work again. `gi` focuses the first text input, including modern Notepad's editor.
+
 | Keys | Action |
 |---|---|
 | `j` / `k` | Scroll down / up in the foreground window. |
@@ -41,7 +43,7 @@ These work when you're not typing in a text field, KeyPeck isn't paused, and the
 | Hold `Shift` + type a label | Right-click that item. |
 | Hold `Alt` + type a label | Single-click that item. In File Explorer this selects the file or folder instead of opening it. |
 | `Backspace` | Delete the last typed character. Cancels if nothing is typed. |
-| `Esc` | Cancel hints. |
+| `Esc` | Cancel hints. When no hints are open and a text field has focus, leave the text field. |
 | `;` | Switch to grid mode. |
 | Mouse click | Cancels hints. The click still reaches the app underneath. |
 | Switch to another app | Cancels hints. |
@@ -102,7 +104,7 @@ Accessibility goes through raw COM `IUIAutomation` with cached properties only, 
 - **Accessibility varies by app.** Standard Win32, WPF, WinUI, Chrome/Edge 138+, and many Electron apps expose controls. Canvas-heavy apps, games, and custom-drawn UIs may expose little or nothing; grid mode still works there.
 - **Elevated windows are out of reach.** Apps running as administrator, UAC prompts, the lock screen, and the secure desktop can't be reached from a normal-integrity process.
 - **Exclusive fullscreen games block the overlay.** Borderless windowed mode works better.
-- **The `Shift+F` typing guard is a best guess.** It passes through for standard text fields, Chrome's address bar, and legacy edit controls. Spreadsheet cells, terminals, and custom editors can still trip it. Add the app to the skip list, use `Alt+;`, or pause KeyPeck.
+- **The `Shift+F` typing guard is a best guess.** It passes through for standard text fields, editable documents such as modern Notepad's editor, and legacy edit controls. Spreadsheet cells, terminals, and custom editors can still trip it. Add the app to the skip list, use `Alt+;`, or pause KeyPeck.
 - **Hidden controls aren't labeled.** KeyPeck skips anything covered by another window. Visible controls in background windows are labeled, and clicking one brings that window forward.
 - **The build is unsigned.** Running it locally is fine. Downloaded copies may trigger SmartScreen, and antivirus tools sometimes flag global keyboard hooks.
 - **Mixed-DPI multi-monitor setups are untested.** The overlay is per-monitor and DPI-aware, but it has only been tested on one 1920×1080 display at 125%.

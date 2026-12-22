@@ -6,6 +6,7 @@ internal static class UIA_PropertyIds
 {
     public const int UIA_BoundingRectanglePropertyId = 30001;
     public const int UIA_ControlTypePropertyId = 30003;
+    public const int UIA_IsKeyboardFocusablePropertyId = 30009;
     public const int UIA_IsEnabledPropertyId = 30010;
     public const int UIA_IsControlElementPropertyId = 30016;
     public const int UIA_IsOffscreenPropertyId = 30022;
@@ -38,6 +39,7 @@ internal static class UIA_ControlTypeIds
 internal static class UIA_PatternIds
 {
     public const int UIA_InvokePatternId = 10000;
+    public const int UIA_ValuePatternId = 10002;
     public const int UIA_ExpandCollapsePatternId = 10005;
     public const int UIA_SelectionItemPatternId = 10010;
     public const int UIA_TogglePatternId = 10015;
@@ -51,6 +53,7 @@ internal static class TreeScope
 internal static class AutomationElementMode
 {
     public const int AutomationElementMode_None = 0;
+    public const int AutomationElementMode_Full = 1;
 }
 
 internal static class ExpandCollapseState
@@ -115,6 +118,13 @@ internal sealed unsafe class UiaClient : IDisposable
             _uninitCom = false;
             CoUninitialize();
         }
+    }
+
+    public bool CompareElements(IntPtr first, IntPtr second)
+    {
+        int same = 0;
+        var hr = ((delegate* unmanaged[Stdcall]<IntPtr, IntPtr, IntPtr, int*, int>)(*(void***)_uia)[3])(_uia, first, second, &same);
+        return hr >= 0 && same != 0;
     }
 
     public IntPtr ElementFromHandle(IntPtr hwnd)
@@ -215,6 +225,8 @@ internal sealed unsafe class UiaClient : IDisposable
         return result;
     }
 
+    public static int GetCurrentProcessId(IntPtr element) => GetInt(element, 20);
+
     public static int GetCurrentControlType(IntPtr element) => GetInt(element, 21);
 
     public static int GetCurrentIsEnabled(IntPtr element) => GetInt(element, 28);
@@ -224,6 +236,20 @@ internal sealed unsafe class UiaClient : IDisposable
         IntPtr result = IntPtr.Zero;
         var hr = ((delegate* unmanaged[Stdcall]<IntPtr, int, IntPtr*, int>)(*(void***)element)[16])(element, patternId, &result);
         return hr >= 0 ? result : IntPtr.Zero;
+    }
+
+    public static bool SetFocus(IntPtr element)
+    {
+        var hr = ((delegate* unmanaged[Stdcall]<IntPtr, int>)(*(void***)element)[3])(element);
+        return hr >= 0;
+    }
+
+    public static bool TryGetValueIsReadOnly(IntPtr pattern, out bool isReadOnly)
+    {
+        int result = 0;
+        var hr = ((delegate* unmanaged[Stdcall]<IntPtr, int*, int>)(*(void***)pattern)[5])(pattern, &result);
+        isReadOnly = result != 0;
+        return hr >= 0;
     }
 
     public static bool Invoke(IntPtr pattern) => CallMethod(pattern, 3);
