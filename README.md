@@ -38,6 +38,7 @@ These work when you're not typing in a text field, KeyPeck isn't paused, and the
 | `Alt+;` | Always show hints, unless paused or a session is already open. |
 | Type a label | Click or activate that item. Labels use the Vimium home-row letters `sadfjklewcmpgh`. |
 | Hold `Shift` + type a label | Right-click that item. |
+| Hold `Alt` + type a label | Single-click that item. In File Explorer this selects the file or folder instead of opening it. |
 | `Backspace` | Delete the last typed character. Cancels if nothing is typed. |
 | `Esc` | Cancel hints. |
 | `;` | Switch to grid mode. |

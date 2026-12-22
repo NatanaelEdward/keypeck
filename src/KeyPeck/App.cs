@@ -244,7 +244,7 @@ internal sealed class App : IDisposable
             _hwnd,
             "Shift+F (when not typing in a text field) or Alt+; shows hint labels on clickable things.\n\n" +
             "Outside hints: j and k scroll, g then i focuses the first text input, H goes back, L goes forward.\n\n" +
-            "Type a label to click it. Hold Shift while typing the label to right-click instead. Esc cancels. Backspace removes a typed character.\n\n" +
+            "Type a label to click it. Hold Shift while typing the label to right-click instead, or hold Alt to single-click (selects a file instead of opening it). Esc cancels. Backspace removes a typed character.\n\n" +
             "Press ; while hints are up, or when nothing is found, to switch to grid mode. " +
             "Type the cell label, nudge with arrow keys or h/j/k/l (Shift = 50 px, Alt = 1 px), " +
             "then Enter or Space to click, or press R (or Shift+Enter/Space) to right-click. Backspace returns to the grid.\n\n" +

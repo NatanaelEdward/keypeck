@@ -5,9 +5,9 @@ namespace KeyPeck;
 
 internal sealed class ActionExecutor
 {
-    public Task ExecuteAsync(HintTarget target, bool isForeground, bool rightClick = false) =>
+    public Task ExecuteAsync(HintTarget target, bool isForeground, bool rightClick = false, bool singleClick = false) =>
         Task.Factory.StartNew(
-            () => Execute(target, isForeground, rightClick),
+            () => Execute(target, isForeground, rightClick, singleClick),
             CancellationToken.None,
             TaskCreationOptions.LongRunning,
             TaskScheduler.Default);
@@ -186,7 +186,7 @@ internal sealed class ActionExecutor
         }
     }
 
-    private static void Execute(HintTarget target, bool isForeground, bool rightClick)
+    private static void Execute(HintTarget target, bool isForeground, bool rightClick, bool singleClick)
     {
         try
         {
@@ -195,6 +195,10 @@ internal sealed class ActionExecutor
                 if (rightClick)
                 {
                     NativeMethods.RightClick(target.ClickX, target.ClickY);
+                }
+                else if (singleClick)
+                {
+                    NativeMethods.LeftClick(target.ClickX, target.ClickY);
                 }
                 else
                 {
@@ -213,6 +217,12 @@ internal sealed class ActionExecutor
             if (rightClick)
             {
                 NativeMethods.RightClick(target.ClickX, target.ClickY);
+                return;
+            }
+
+            if (singleClick)
+            {
+                NativeMethods.LeftClick(target.ClickX, target.ClickY);
                 return;
             }
 

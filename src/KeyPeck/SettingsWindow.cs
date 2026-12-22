@@ -107,7 +107,7 @@ internal static class SettingsWindow
             IdExtra);
 
         _validation = CreateStatic(string.Empty, 16, 314, 432, 20);
-        CreateStatic("j/k scroll, gi focus input, H/L back/forward. Ctrl+Alt+F12 pauses. Shift+label or R right-clicks.", 16, 338, 432, 34);
+        CreateStatic("j/k scroll, gi focus input, H/L back/forward. Ctrl+Alt+F12 pauses. Shift+label right-clicks, Alt+label single-clicks.", 16, 338, 432, 34);
         CreateControl("BUTTON", "Save", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.BS_DEFPUSHBUTTON, 270, 388, 84, 28, IdSave);
         CreateControl("BUTTON", "Cancel", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP, 362, 388, 84, 28, IdCancel);
 

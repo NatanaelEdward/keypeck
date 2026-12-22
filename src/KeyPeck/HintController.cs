@@ -351,7 +351,8 @@ internal sealed class HintController : IDisposable
                 return;
             case HintKeyResult.Completed:
                 var rightClick = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_SHIFT) & 0x8000) != 0;
-                CompleteHint(_matcher.CompletedIndex ?? -1, rightClick);
+                var singleClick = !rightClick && (NativeMethods.GetAsyncKeyState(NativeMethods.VK_MENU) & 0x8000) != 0;
+                CompleteHint(_matcher.CompletedIndex ?? -1, rightClick, singleClick);
                 return;
         }
     }
@@ -490,7 +491,7 @@ internal sealed class HintController : IDisposable
         NativeMethods.SetCursorPos(_nudgeX, _nudgeY);
     }
 
-    private void CompleteHint(int index, bool rightClick)
+    private void CompleteHint(int index, bool rightClick, bool singleClick)
     {
         if (index < 0 || index >= _targets.Count)
         {
@@ -501,15 +502,15 @@ internal sealed class HintController : IDisposable
         var target = _targets[index];
         var isForeground = target.IsForeground;
         SetInactive();
-        _ = ExecuteAfterDelayAsync(target, isForeground, rightClick);
+        _ = ExecuteAfterDelayAsync(target, isForeground, rightClick, singleClick);
     }
 
-    private async Task ExecuteAfterDelayAsync(HintTarget target, bool isForeground, bool rightClick)
+    private async Task ExecuteAfterDelayAsync(HintTarget target, bool isForeground, bool rightClick, bool singleClick)
     {
         try
         {
             await Task.Delay(ActionDelayMilliseconds).ConfigureAwait(false);
-            await _executor.ExecuteAsync(target, isForeground, rightClick).ConfigureAwait(false);
+            await _executor.ExecuteAsync(target, isForeground, rightClick, singleClick).ConfigureAwait(false);
         }
         catch
         {
