@@ -69,13 +69,13 @@ Taken on Windows 11, 1920×1080 at 125% scaling:
 
 | State | WPF build | Framework-dependent .NET build | NativeAOT build |
 |---|---:|---:|---:|
-| Idle working set / private | 59 MB / 14 MB | 27 MB / 7 MB | 12.7 MB / 4.1 MB |
-| Hints visible | 155 MB / 111 MB | 52 MB / 10.5 MB | 33.3 MB / 6.5 MB |
-| Grid visible | — | 55 MB / 11 MB | 34.7 MB / 6.8 MB |
-| After closing hints | 155–170 MB / 111–131 MB | 44 MB / 10.5 MB | 26.3 MB / 6.5 MB |
-| Published size | 295 KB plus PDBs | 1.04 MiB single exe | 3.33 MiB native exe |
+| Idle working set / private | 59 MB / 14 MB | 27 MB / 7 MB | 14 MB / 4.2 MB |
+| Hints visible | 155 MB / 111 MB | 52 MB / 10.5 MB | 34.5 MB / 6.6 MB |
+| Grid visible | — | 55 MB / 11 MB | 34.7 MB / 6.7 MB |
+| After closing hints | 155–170 MB / 111–131 MB | 44 MB / 10.5 MB | 26.8 MB / 6.6 MB |
+| Published size | 295 KB plus PDBs | 1.04 MiB single exe | 3.37 MiB native exe |
 
-A plain .NET 8 WinExe with no UI measured 21 MB working set and 5.7 MB private on the same machine. The NativeAOT build starts at 12.7 MB / 4.1 MB before UI Automation or GDI+ loads. Launch to keyboard hook installed averaged about 22 ms over 5 runs, against 87 ms for the framework-dependent build (process start to the first debug log line).
+A plain .NET 8 WinExe with no UI measured 21 MB working set and 5.7 MB private on the same machine. The NativeAOT build starts at 14 MB / 4.2 MB before UI Automation or GDI+ loads. Launch to keyboard hook installed averaged about 15 ms over 5 runs, against 87 ms for the framework-dependent build (process start to the first debug log line).
 
 ## Known limits
 

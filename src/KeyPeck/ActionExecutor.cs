@@ -35,6 +35,7 @@ internal sealed class ActionExecutor
                     {
                         NativeMethods.SetCursorPos(rect.Left + (rect.Right - rect.Left) / 2, rect.Top + (rect.Bottom - rect.Top) / 2);
                         restoreCursor = true;
+                        Thread.Sleep(20);
                     }
                 }
 
