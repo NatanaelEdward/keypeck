@@ -6,6 +6,7 @@ namespace KeyPeck;
 internal sealed class UiaScanner
 {
     private const int MaxTargets = 600;
+    private const int MaxConcurrentScans = 3;
 
     private static readonly int[] ActionableTypeIds =
     {
@@ -21,24 +22,41 @@ internal sealed class UiaScanner
         UIA_ControlTypeIds.UIA_TreeItemControlTypeId,
         UIA_ControlTypeIds.UIA_SplitButtonControlTypeId,
         UIA_ControlTypeIds.UIA_DataItemControlTypeId,
+        UIA_ControlTypeIds.UIA_SliderControlTypeId,
+        UIA_ControlTypeIds.UIA_SpinnerControlTypeId,
+        UIA_ControlTypeIds.UIA_HeaderItemControlTypeId,
+    };
+
+    private static readonly int[] ActionablePatternPropertyIds =
+    {
+        UIA_PropertyIds.UIA_IsInvokePatternAvailablePropertyId,
+        UIA_PropertyIds.UIA_IsTogglePatternAvailablePropertyId,
+        UIA_PropertyIds.UIA_IsSelectionItemPatternAvailablePropertyId,
+        UIA_PropertyIds.UIA_IsExpandCollapsePatternAvailablePropertyId,
     };
 
     private readonly Func<AppSettings> _getSettings;
-    private int _scanning;
+    private readonly object _scanLock = new();
+    private int _activeScans;
 
     public UiaScanner(Func<AppSettings> getSettings)
     {
         _getSettings = getSettings;
     }
 
-    public Task<IReadOnlyList<HintTarget>> ScanAsync(IntPtr foregroundHwnd, CancellationToken ct)
+    public Task<IReadOnlyList<HintTarget>?> ScanAsync(IntPtr foregroundHwnd, CancellationToken ct)
     {
-        if (Interlocked.CompareExchange(ref _scanning, 1, 0) != 0)
+        lock (_scanLock)
         {
-            return Task.FromResult<IReadOnlyList<HintTarget>>(Array.Empty<HintTarget>());
+            if (_activeScans >= MaxConcurrentScans)
+            {
+                return Task.FromResult<IReadOnlyList<HintTarget>?>(null);
+            }
+
+            _activeScans++;
         }
 
-        return Task.Factory.StartNew(
+        return Task.Factory.StartNew<IReadOnlyList<HintTarget>?>(
             () =>
             {
                 try
@@ -48,7 +66,10 @@ internal sealed class UiaScanner
                 }
                 finally
                 {
-                    Volatile.Write(ref _scanning, 0);
+                    lock (_scanLock)
+                    {
+                        _activeScans--;
+                    }
                 }
             },
             CancellationToken.None,
@@ -77,6 +98,14 @@ internal sealed class UiaScanner
                     foreach (var typeId in ActionableTypeIds)
                     {
                         var condition = AddCondition(conditions, uia.CreatePropertyCondition(UIA_PropertyIds.UIA_ControlTypePropertyId, typeId));
+                        typeCondition = typeCondition == IntPtr.Zero
+                            ? condition
+                            : AddCondition(conditions, uia.CreateOrCondition(typeCondition, condition));
+                    }
+
+                    foreach (var propertyId in ActionablePatternPropertyIds)
+                    {
+                        var condition = AddCondition(conditions, uia.CreatePropertyCondition(propertyId, true));
                         typeCondition = typeCondition == IntPtr.Zero
                             ? condition
                             : AddCondition(conditions, uia.CreateOrCondition(typeCondition, condition));
@@ -266,12 +295,16 @@ internal sealed class UiaScanner
         UIA_ControlTypeIds.UIA_TreeItemControlTypeId => "TreeItem",
         UIA_ControlTypeIds.UIA_SplitButtonControlTypeId => "SplitButton",
         UIA_ControlTypeIds.UIA_DataItemControlTypeId => "DataItem",
+        UIA_ControlTypeIds.UIA_SliderControlTypeId => "Slider",
+        UIA_ControlTypeIds.UIA_SpinnerControlTypeId => "Spinner",
+        UIA_ControlTypeIds.UIA_HeaderItemControlTypeId => "HeaderItem",
         _ => "Other",
     };
 
     private static List<WindowEntry> EnumerateWindows(IntPtr foregroundHwnd, AppSettings settings, PixelRect virtualScreen)
     {
         var windows = new List<WindowEntry>();
+        var occluders = new List<PixelRect>();
         var zOrder = 0;
         NativeMethods.EnumWindowsProc callback = (hwnd, _) =>
         {
@@ -295,7 +328,35 @@ internal sealed class UiaScanner
                 }
 
                 NativeMethods.GetWindowThreadProcessId(hwnd, out var pid);
-                if (pid == Environment.ProcessId)
+                var isOwn = pid == Environment.ProcessId;
+                if (!isOwn)
+                {
+                    var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
+                    if ((exStyle & NativeMethods.WS_EX_TRANSPARENT) == 0)
+                    {
+                        var covered = false;
+                        foreach (var occluder in occluders)
+                        {
+                            if (bounds.X >= occluder.X && bounds.Y >= occluder.Y
+                                && bounds.Right <= occluder.Right && bounds.Bottom <= occluder.Bottom)
+                            {
+                                covered = true;
+                                break;
+                            }
+                        }
+
+                        if (!covered)
+                        {
+                            occluders.Add(bounds);
+                        }
+                        else if (hwnd != foregroundHwnd)
+                        {
+                            return true;
+                        }
+                    }
+                }
+
+                if (isOwn)
                 {
                     return true;
                 }

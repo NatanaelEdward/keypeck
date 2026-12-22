@@ -109,6 +109,21 @@ public class GridLayoutTests
         Assert.Throws<ArgumentOutOfRangeException>(() => GridLayout.Create(new PixelRect(0, 0, 100, 0)));
     }
 
+    [Theory]
+    [InlineData(1, 50)]
+    [InlineData(50, 1)]
+    [InlineData(2, 2)]
+    public void Create_TinyBounds_NeverProducesZeroSizedCells(int width, int height)
+    {
+        var cells = GridLayout.Create(new PixelRect(0, 0, width, height));
+        Assert.InRange(cells.Count, 1, GridLayout.MaxCells);
+        Assert.All(cells, cell =>
+        {
+            Assert.True(cell.Bounds.Width > 0);
+            Assert.True(cell.Bounds.Height > 0);
+        });
+    }
+
     [Fact]
     public void PixelRect_BasicGeometry()
     {

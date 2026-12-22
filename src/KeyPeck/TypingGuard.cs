@@ -7,12 +7,16 @@ namespace KeyPeck;
 
 internal sealed class TypingGuard : IDisposable
 {
-    private const int FocusWaitMilliseconds = 80;
+    private const int FocusWaitMilliseconds = 40;
     private const long PassCacheMilliseconds = 300;
+    private const long LastResultMilliseconds = 2000;
     private readonly Func<AppSettings> _getSettings;
     private readonly FocusProbe _probe = new();
     private IntPtr _cachedPassForeground;
     private long _cachedPassUntil;
+    private IntPtr _lastResultForeground;
+    private FocusKind _lastResultKind;
+    private long _lastResultTicks;
 
     public TypingGuard(Func<AppSettings> getSettings)
     {
@@ -22,6 +26,24 @@ internal sealed class TypingGuard : IDisposable
     public void Dispose()
     {
         _probe.Dispose();
+    }
+
+    public bool ShouldSkipShortcut()
+    {
+        var foreground = NativeMethods.GetForegroundWindow();
+        if (foreground == IntPtr.Zero)
+        {
+            return true;
+        }
+
+        NativeMethods.GetWindowThreadProcessId(foreground, out var pid);
+        if (pid == Environment.ProcessId)
+        {
+            return true;
+        }
+
+        var processName = ProcessNames.GetName((int)pid);
+        return _getSettings().ShouldSkipProcess(processName);
     }
 
     public bool ShouldPassShortcut()
@@ -36,12 +58,6 @@ internal sealed class TypingGuard : IDisposable
         NativeMethods.GetWindowThreadProcessId(foreground, out var pid);
         if (pid == Environment.ProcessId)
         {
-            return true;
-        }
-
-        if (foreground == _cachedPassForeground && Environment.TickCount64 < _cachedPassUntil)
-        {
-            DebugLog.Write($"TypingGuard cached pass elapsed={elapsed.ElapsedMilliseconds}");
             return true;
         }
 
@@ -60,18 +76,41 @@ internal sealed class TypingGuard : IDisposable
             return true;
         }
 
-        var snapshot = GetFocusSnapshot(legacyClass);
-        var pass = TypingGuardPolicy.ShouldPassThrough(snapshot);
-        if (pass)
+        var now = Environment.TickCount64;
+        if (foreground == _cachedPassForeground && now < _cachedPassUntil)
         {
-            _cachedPassForeground = foreground;
-            _cachedPassUntil = Environment.TickCount64 + PassCacheMilliseconds;
+            DebugLog.Write($"TypingGuard cached pass elapsed={elapsed.ElapsedMilliseconds}");
+            return true;
+        }
+
+        var kind = _probe.Query(FocusWaitMilliseconds);
+        FocusSnapshot snapshot;
+        if (kind.HasValue)
+        {
+            snapshot = new FocusSnapshot(kind.Value, legacyClass);
+            _lastResultForeground = foreground;
+            _lastResultKind = kind.Value;
+            _lastResultTicks = now;
+            if (kind.Value is FocusKind.Edit or FocusKind.ComboBox or FocusKind.DataItem)
+            {
+                _cachedPassForeground = foreground;
+                _cachedPassUntil = now + PassCacheMilliseconds;
+            }
+            else
+            {
+                _cachedPassUntil = 0;
+            }
+        }
+        else if (foreground == _lastResultForeground && now - _lastResultTicks <= LastResultMilliseconds)
+        {
+            snapshot = new FocusSnapshot(_lastResultKind, legacyClass);
         }
         else
         {
-            _cachedPassUntil = 0;
+            snapshot = new FocusSnapshot(FocusKind.Unknown, legacyClass, TimedOut: true);
         }
 
+        var pass = TypingGuardPolicy.ShouldPassThrough(snapshot);
         DebugLog.Write($"TypingGuard process={processName} legacy={legacyClass} kind={snapshot.Kind} timedOut={snapshot.TimedOut} pass={pass} elapsed={elapsed.ElapsedMilliseconds}");
         return pass;
     }
@@ -106,14 +145,6 @@ internal sealed class TypingGuard : IDisposable
         }
     }
 
-    private FocusSnapshot GetFocusSnapshot(string? legacyClass)
-    {
-        var kind = _probe.Query(FocusWaitMilliseconds);
-        return kind.HasValue
-            ? new FocusSnapshot(kind.Value, legacyClass)
-            : new FocusSnapshot(FocusKind.Unknown, legacyClass, TimedOut: true);
-    }
-
     private static FocusKind MapKind(int controlTypeId) => controlTypeId switch
     {
         UIA_ControlTypeIds.UIA_EditControlTypeId => FocusKind.Edit,
@@ -125,58 +156,73 @@ internal sealed class TypingGuard : IDisposable
     };
 
     // Keeps one UI Automation client warm on a worker thread so the keyboard hook
-    // never pays for COM activation on every shortcut key.
+    // never pays for COM activation on every shortcut key. Slow queries reuse the
+    // last result; only a worker stuck for seconds is abandoned and replaced.
     private sealed class FocusProbe : IDisposable
     {
-        private readonly object _lock = new();
-        private readonly Thread _thread;
-        private long _requested;
-        private long _completed;
-        private FocusKind _result;
-        private bool _busy;
-        private bool _disposed;
+        private const int MaxAbandonedWorkers = 2;
+        private const long HangAbandonMilliseconds = 2000;
 
-        public FocusProbe()
-        {
-            _thread = new Thread(Run)
-            {
-                IsBackground = true,
-                Name = "KeyPeck FocusProbe",
-            };
-            _thread.Start();
-        }
+        private readonly object _lock = new();
+        private readonly List<Worker> _abandoned = new();
+        private Worker? _worker;
+        private bool _disposed;
 
         public FocusKind? Query(int timeoutMilliseconds)
         {
+            Worker worker;
             lock (_lock)
             {
-                if (_disposed || _busy)
+                if (_disposed)
                 {
                     return null;
                 }
 
-                _busy = true;
-                var request = ++_requested;
-                Monitor.PulseAll(_lock);
-
-                var deadline = Environment.TickCount64 + timeoutMilliseconds;
-                while (_completed < request)
+                _abandoned.RemoveAll(static candidate => !candidate.IsAlive);
+                var now = Environment.TickCount64;
+                if (_worker != null && _worker.IsHung(now))
                 {
-                    var remaining = deadline - Environment.TickCount64;
-                    if (remaining <= 0 || _disposed)
+                    _abandoned.Add(_worker);
+                    _worker.Abandon();
+                    _worker = null;
+                }
+
+                if (_worker == null)
+                {
+                    if (_abandoned.Count >= MaxAbandonedWorkers)
                     {
                         return null;
                     }
 
-                    Monitor.Wait(_lock, (int)remaining);
+                    _worker = new Worker();
                 }
 
-                return _result;
+                worker = _worker;
             }
+
+            var result = worker.Query(timeoutMilliseconds);
+            if (result.HasValue)
+            {
+                return result;
+            }
+
+            lock (_lock)
+            {
+                if (ReferenceEquals(_worker, worker) && worker.IsHung(Environment.TickCount64))
+                {
+                    _worker = null;
+                    _abandoned.Add(worker);
+                    worker.Abandon();
+                }
+            }
+
+            return null;
         }
 
         public void Dispose()
         {
+            Worker? worker;
+            List<Worker> abandoned;
             lock (_lock)
             {
                 if (_disposed)
@@ -185,80 +231,169 @@ internal sealed class TypingGuard : IDisposable
                 }
 
                 _disposed = true;
-                Monitor.PulseAll(_lock);
+                worker = _worker;
+                _worker = null;
+                abandoned = new List<Worker>(_abandoned);
+                _abandoned.Clear();
             }
 
-            _thread.Join(500);
+            worker?.Abandon();
+            foreach (var item in abandoned)
+            {
+                item.Abandon();
+            }
+
+            worker?.Join(500);
         }
 
-        private void Run()
+        private sealed class Worker
         {
-            UiaClient? uia = null;
-            try
+            private readonly object _lock = new();
+            private readonly Thread _thread;
+            private long _requested;
+            private long _completed;
+            private long _busySinceTicks;
+            private FocusKind _result;
+            private bool _busy;
+            private bool _abandoned;
+
+            public Worker()
             {
-                while (true)
+                _thread = new Thread(Run)
                 {
-                    long request;
-                    lock (_lock)
+                    IsBackground = true,
+                    Name = "KeyPeck FocusProbe",
+                };
+                _thread.Start();
+            }
+
+            public bool IsAlive => _thread.IsAlive;
+
+            public bool IsHung(long now)
+            {
+                lock (_lock)
+                {
+                    return _busy && now - _busySinceTicks >= HangAbandonMilliseconds;
+                }
+            }
+
+            public FocusKind? Query(int timeoutMilliseconds)
+            {
+                lock (_lock)
+                {
+                    if (_abandoned || _busy)
                     {
-                        while (!_disposed && _requested == _completed)
-                        {
-                            Monitor.Wait(_lock);
-                        }
-
-                        if (_disposed)
-                        {
-                            return;
-                        }
-
-                        request = _requested;
+                        return null;
                     }
 
-                    FocusKind kind;
-                    try
+                    _busy = true;
+                    _busySinceTicks = Environment.TickCount64;
+                    var request = ++_requested;
+                    Monitor.PulseAll(_lock);
+
+                    var deadline = Environment.TickCount64 + timeoutMilliseconds;
+                    while (_completed < request)
                     {
-                        uia ??= UiaClient.TryCreate();
-                        if (uia == null)
+                        var remaining = deadline - Environment.TickCount64;
+                        if (remaining <= 0 || _abandoned)
                         {
-                            kind = FocusKind.Unknown;
+                            return null;
                         }
-                        else
+
+                        Monitor.Wait(_lock, (int)remaining);
+                    }
+
+                    return _result;
+                }
+            }
+
+            public void Abandon()
+            {
+                lock (_lock)
+                {
+                    _abandoned = true;
+                    Monitor.PulseAll(_lock);
+                }
+            }
+
+            public void Join(int milliseconds)
+            {
+                _thread.Join(milliseconds);
+            }
+
+            private void Run()
+            {
+                UiaClient? uia = null;
+                try
+                {
+                    while (true)
+                    {
+                        long request;
+                        lock (_lock)
                         {
-                            var element = uia.GetFocusedElement();
-                            if (element == IntPtr.Zero)
+                            while (!_abandoned && _requested == _completed)
+                            {
+                                Monitor.Wait(_lock);
+                            }
+
+                            if (_abandoned)
+                            {
+                                return;
+                            }
+
+                            request = _requested;
+                        }
+
+                        FocusKind kind;
+                        try
+                        {
+                            uia ??= UiaClient.TryCreate();
+                            if (uia == null)
                             {
                                 kind = FocusKind.Unknown;
                             }
                             else
                             {
-                                try
+                                var element = uia.GetFocusedElement();
+                                if (element == IntPtr.Zero)
                                 {
-                                    kind = MapKind(UiaClient.GetCurrentControlType(element));
+                                    kind = FocusKind.Unknown;
                                 }
-                                finally
+                                else
                                 {
-                                    ComRelease.Release(element);
+                                    try
+                                    {
+                                        kind = MapKind(UiaClient.GetCurrentControlType(element));
+                                    }
+                                    finally
+                                    {
+                                        ComRelease.Release(element);
+                                    }
                                 }
                             }
                         }
-                    }
-                    catch
-                    {
-                        kind = FocusKind.Unknown;
-                    }
+                        catch
+                        {
+                            kind = FocusKind.Unknown;
+                        }
 
-                    lock (_lock)
-                    {
-                        _result = kind;
-                        _completed = request;
-                        _busy = false;
-                        Monitor.PulseAll(_lock);
+                        lock (_lock)
+                        {
+                            _result = kind;
+                            _completed = request;
+                            _busy = false;
+                            Monitor.PulseAll(_lock);
+                            if (_abandoned)
+                            {
+                                return;
+                            }
+                        }
                     }
                 }
-            }
-            finally
-            {
-                uia?.Dispose();
+                finally
+                {
+                    uia?.Dispose();
+                }
             }
         }
     }

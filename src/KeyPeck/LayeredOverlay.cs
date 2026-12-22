@@ -87,7 +87,8 @@ internal sealed class LayeredOverlay : IDisposable
                 var hintFont = new Font("Segoe UI", 12f * (float)scaleY, FontStyle.Bold, GraphicsUnit.Pixel);
                 var gridFont = new Font("Segoe UI", 13f * (float)scaleY, FontStyle.Bold, GraphicsUnit.Pixel);
                 using var borderPen = new Pen(BadgeBorderColor, Math.Max(1f, (float)scaleX));
-                using var format = new StringFormat(StringFormat.GenericTypographic)
+                using var generic = StringFormat.GenericTypographic;
+                using var format = new StringFormat(generic)
                 {
                     Alignment = StringAlignment.Near,
                     LineAlignment = StringAlignment.Center,
@@ -124,11 +125,29 @@ internal sealed class LayeredOverlay : IDisposable
     private void Upload(Bitmap bitmap, PixelRect windowBounds)
     {
         var screenDc = NativeMethods.GetDC(IntPtr.Zero);
-        var memoryDc = NativeMethods.CreateCompatibleDC(screenDc);
-        var hBitmap = bitmap.GetHbitmap(Color.FromArgb(0));
-        var oldBitmap = NativeMethods.SelectObject(memoryDc, hBitmap);
+        var memoryDc = IntPtr.Zero;
+        var hBitmap = IntPtr.Zero;
+        var oldBitmap = IntPtr.Zero;
         try
         {
+            if (screenDc == IntPtr.Zero)
+            {
+                return;
+            }
+
+            memoryDc = NativeMethods.CreateCompatibleDC(screenDc);
+            if (memoryDc == IntPtr.Zero)
+            {
+                return;
+            }
+
+            hBitmap = bitmap.GetHbitmap(Color.FromArgb(0));
+            if (hBitmap == IntPtr.Zero)
+            {
+                return;
+            }
+
+            oldBitmap = NativeMethods.SelectObject(memoryDc, hBitmap);
             var size = new NativeMethods.SIZE { cx = windowBounds.Width, cy = windowBounds.Height };
             var source = new NativeMethods.POINT { X = 0, Y = 0 };
             var destination = new NativeMethods.POINT { X = windowBounds.X, Y = windowBounds.Y };
@@ -153,10 +172,25 @@ internal sealed class LayeredOverlay : IDisposable
         }
         finally
         {
-            NativeMethods.SelectObject(memoryDc, oldBitmap);
-            NativeMethods.DeleteObject(hBitmap);
-            NativeMethods.DeleteDC(memoryDc);
-            NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+            if (oldBitmap != IntPtr.Zero)
+            {
+                NativeMethods.SelectObject(memoryDc, oldBitmap);
+            }
+
+            if (hBitmap != IntPtr.Zero)
+            {
+                NativeMethods.DeleteObject(hBitmap);
+            }
+
+            if (memoryDc != IntPtr.Zero)
+            {
+                NativeMethods.DeleteDC(memoryDc);
+            }
+
+            if (screenDc != IntPtr.Zero)
+            {
+                NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+            }
         }
 
         NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWNOACTIVATE);

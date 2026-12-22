@@ -6,6 +6,7 @@ namespace KeyPeck;
 
 internal sealed class App : IDisposable
 {
+    public const uint WmShowSettings = NativeMethods.WM_APP + 3;
     private const string HiddenClassName = "KeyPeckHidden";
     private static readonly NativeMethods.WndProc WindowProcDelegate = HiddenWndProc;
     private static App? _instance;
@@ -62,15 +63,17 @@ internal sealed class App : IDisposable
             IsPaused = () => _controller?.IsPaused ?? true,
             IsOverlayActive = () => _controller?.IsActive ?? false,
             ShouldPassShortcutKeys = _typingGuard.ShouldPassShortcut,
+            ShouldPassUnconditionalShortcut = _typingGuard.ShouldSkipShortcut,
             ShiftFEnabled = () => _settings.UseShiftF,
             AltSemicolonEnabled = () => _settings.UseAltSemicolon,
         };
         _hook.ShiftFTriggered += () => _controller?.RequestHintMode();
         _hook.AltSemicolonTriggered += () => _controller?.RequestHintMode();
         _hook.PauseHotkeyTriggered += () => _dispatcher.Post(TogglePause);
-        _hook.OverlayKeyDown += vk => _controller?.HandleHookKey(vk);
+        _hook.OverlayKeyDown += (vk, shift, alt) => _controller?.HandleHookKey(vk, shift, alt);
         _hook.ScrollDown += () => _controller?.RequestScroll(true);
         _hook.ScrollUp += () => _controller?.RequestScroll(false);
+        _hook.ScrollCentered += down => _controller?.RequestScroll(down, true);
         _hook.GoBack += () => _controller?.RequestNavigate(true);
         _hook.GoForward += () => _controller?.RequestNavigate(false);
         _hook.FocusInput += () => _controller?.RequestFocusInput();
@@ -91,6 +94,14 @@ internal sealed class App : IDisposable
 
         while (NativeMethods.GetMessageW(out var message, IntPtr.Zero, 0, 0) > 0)
         {
+            var settingsHwnd = SettingsWindow.Handle;
+            if (settingsHwnd != IntPtr.Zero
+                && (message.hwnd == settingsHwnd || NativeMethods.IsChild(settingsHwnd, message.hwnd))
+                && NativeMethods.IsDialogMessageW(settingsHwnd, ref message))
+            {
+                continue;
+            }
+
             NativeMethods.TranslateMessage(ref message);
             NativeMethods.DispatchMessageW(ref message);
         }
@@ -156,6 +167,12 @@ internal sealed class App : IDisposable
                 return IntPtr.Zero;
             }
 
+            if (msg == WmShowSettings)
+            {
+                app.OpenSettings();
+                return IntPtr.Zero;
+            }
+
             if (msg == TrayIcon.WmTrayIcon)
             {
                 app._tray?.HandleCallback(lParam);
@@ -204,8 +221,13 @@ internal sealed class App : IDisposable
 
     private void OnSkipBrowsersToggled(bool skipBrowsers)
     {
+        var previous = _settings.SkipBrowsers;
         _settings.SkipBrowsers = skipBrowsers;
-        SaveSettings();
+        if (!SaveSettings(_settings))
+        {
+            _settings.SkipBrowsers = previous;
+            _tray?.SetSkipBrowsers(previous);
+        }
     }
 
     private void OpenSettings()
@@ -215,26 +237,34 @@ internal sealed class App : IDisposable
             _settings,
             updated =>
             {
+                if (!SaveSettings(updated))
+                {
+                    return false;
+                }
+
                 _settings = updated;
-                SaveSettings();
                 _tray?.SetSkipBrowsers(updated.SkipBrowsers);
+                return true;
             },
             static () => { });
     }
 
-    private void SaveSettings()
+    private bool SaveSettings(AppSettings settings)
     {
         try
         {
-            _settingsStore.Save(_settings);
+            _settingsStore.Save(settings);
+            return true;
         }
         catch (Exception ex)
         {
+            var owner = SettingsWindow.Handle != IntPtr.Zero ? SettingsWindow.Handle : _hwnd;
             NativeMethods.MessageBoxW(
-                _hwnd,
+                owner,
                 "Could not save settings: " + ex.Message,
                 "KeyPeck",
                 NativeMethods.MB_OK | NativeMethods.MB_ICONWARNING | NativeMethods.MB_SETFOREGROUND);
+            return false;
         }
     }
 
@@ -243,12 +273,12 @@ internal sealed class App : IDisposable
         NativeMethods.MessageBoxW(
             _hwnd,
             "Shift+F (when not typing in a text field) or Alt+; shows hint labels on clickable things.\n\n" +
-            "Outside hints: j and k scroll, g then i focuses the first text input, H goes back, L goes forward.\n\n" +
+            "Outside hints: j and k scroll, or Alt+J and Alt+K scroll even while typing in a text field. g then i focuses the first text input, H goes back, L goes forward.\n\n" +
             "Type a label to click it. Hold Shift while typing the label to right-click instead, or hold Alt to single-click (selects a file instead of opening it). Esc cancels. Backspace removes a typed character.\n\n" +
             "Press ; while hints are up, or when nothing is found, to switch to grid mode. " +
             "Type the cell label, nudge with arrow keys or h/j/k/l (Shift = 50 px, Alt = 1 px), " +
             "then Enter or Space to click, or press R (or Shift+Enter/Space) to right-click. Backspace returns to the grid.\n\n" +
-            "Ctrl+Alt+F12 pauses or resumes hints. The tray menu also has Pause, Skip browsers, Settings, and Quit.\n\n" +
+            "Ctrl+Alt+F12 pauses or resumes hints, even while hints or the grid are open. The tray menu also has Pause, Skip browsers, Settings, and Quit.\n\n" +
             "Web browsers are skipped by default so your Vimium extension keeps handling web pages. " +
             "Uncheck \"Skip web browsers\" in Settings to label browser controls with this app too.\n\n" +
             "If Shift+F misfires in an app, add its process name to the skip list in Settings, " +

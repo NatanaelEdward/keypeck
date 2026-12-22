@@ -30,7 +30,7 @@ public static class TriggerPolicy
             return TriggerAction.None;
         }
 
-        if (vkCode == VkF12 && ctrl && alt && !shift && !win)
+        if (IsPauseHotkey(vkCode, shift, ctrl, alt, win, repeat))
         {
             return TriggerAction.PauseToggle;
         }
@@ -52,4 +52,7 @@ public static class TriggerPolicy
 
         return TriggerAction.None;
     }
+
+    public static bool IsPauseHotkey(int vkCode, bool shift, bool ctrl, bool alt, bool win, bool repeat) =>
+        !repeat && vkCode == VkF12 && ctrl && alt && !shift && !win;
 }

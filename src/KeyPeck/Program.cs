@@ -12,11 +12,20 @@ internal static class Program
         using var mutex = new Mutex(true, MutexName, out var createdNew);
         if (!createdNew)
         {
-            NativeMethods.MessageBoxW(
-                IntPtr.Zero,
-                "KeyPeck is already running. Look for the yellow \"f\" in the notification area.",
-                "KeyPeck",
-                NativeMethods.MB_OK | NativeMethods.MB_ICONINFORMATION | NativeMethods.MB_SETFOREGROUND);
+            var hwnd = NativeMethods.FindWindowW("KeyPeckHidden", null);
+            if (hwnd != IntPtr.Zero)
+            {
+                NativeMethods.PostMessageW(hwnd, App.WmShowSettings, IntPtr.Zero, IntPtr.Zero);
+            }
+            else
+            {
+                NativeMethods.MessageBoxW(
+                    IntPtr.Zero,
+                    "KeyPeck is already running. Look for the yellow \"f\" in the notification area.",
+                    "KeyPeck",
+                    NativeMethods.MB_OK | NativeMethods.MB_ICONINFORMATION | NativeMethods.MB_SETFOREGROUND);
+            }
+
             return 0;
         }
 

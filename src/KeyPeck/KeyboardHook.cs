@@ -18,21 +18,14 @@ internal sealed class KeyboardHook : IDisposable
     private readonly NativeMethods.LowLevelKeyboardProc _proc;
     private readonly ManualResetEventSlim _ready = new(false);
     private readonly HashSet<int> _pressed = new();
+    private readonly Dictionary<int, bool> _scrollRepeats = new();
+    private readonly HashSet<int> _overlayPressed = new();
     private IntPtr _hook;
     private Thread? _thread;
     private uint _threadId;
     private int _latchedVk;
-    private int _scrollRepeatVk;
     private bool _pendingG;
     private UIntPtr _pendingGTimerId;
-    private bool _lshift;
-    private bool _rshift;
-    private bool _lctrl;
-    private bool _rctrl;
-    private bool _lalt;
-    private bool _ralt;
-    private bool _lwin;
-    private bool _rwin;
     private bool _disposed;
 
     public KeyboardHook()
@@ -45,6 +38,8 @@ internal sealed class KeyboardHook : IDisposable
     public Func<bool>? IsOverlayActive { get; set; }
 
     public Func<bool>? ShouldPassShortcutKeys { get; set; }
+
+    public Func<bool>? ShouldPassUnconditionalShortcut { get; set; }
 
     public Func<bool>? ShiftFEnabled { get; set; }
 
@@ -60,21 +55,25 @@ internal sealed class KeyboardHook : IDisposable
 
     public event Action? ScrollUp;
 
+    public event Action<bool>? ScrollCentered;
+
     public event Action? GoBack;
 
     public event Action? GoForward;
 
     public event Action? FocusInput;
 
-    public event Action<int>? OverlayKeyDown;
+    public event Action<int, bool, bool>? OverlayKeyDown;
 
-    private bool ShiftDown => _lshift || _rshift;
+    private static bool ShiftDown => IsKeyDown(NativeMethods.VK_LSHIFT) || IsKeyDown(NativeMethods.VK_RSHIFT) || IsKeyDown(NativeMethods.VK_SHIFT);
 
-    private bool CtrlDown => _lctrl || _rctrl;
+    private static bool CtrlDown => IsKeyDown(NativeMethods.VK_LCONTROL) || IsKeyDown(NativeMethods.VK_RCONTROL) || IsKeyDown(NativeMethods.VK_CONTROL);
 
-    private bool AltDown => _lalt || _ralt;
+    private static bool AltDown => IsKeyDown(NativeMethods.VK_LMENU) || IsKeyDown(NativeMethods.VK_RMENU) || IsKeyDown(NativeMethods.VK_MENU);
 
-    private bool WinDown => _lwin || _rwin;
+    private static bool WinDown => IsKeyDown(NativeMethods.VK_LWIN) || IsKeyDown(NativeMethods.VK_RWIN);
+
+    private static bool IsKeyDown(int vk) => (NativeMethods.GetAsyncKeyState(vk) & 0x8000) != 0;
 
     public void Start()
     {
@@ -195,11 +194,23 @@ internal sealed class KeyboardHook : IDisposable
 
     private IntPtr HandleKeyDown(int vk, IntPtr wParam, IntPtr lParam)
     {
-        var isRepeat = !_pressed.Add(vk);
-        UpdateModifier(vk, true);
+        var isRepeat = _pressed.Contains(vk) && IsKeyDown(vk);
+        if (!isRepeat)
+        {
+            _pressed.Add(vk);
+            _scrollRepeats.Remove(vk);
+            _overlayPressed.Remove(vk);
+        }
 
         if (IsOverlayActive?.Invoke() == true)
         {
+            if (TriggerPolicy.IsPauseHotkey(vk, ShiftDown, CtrlDown, AltDown, WinDown, isRepeat))
+            {
+                _latchedVk = vk;
+                Raise(PauseHotkeyTriggered);
+                return Suppress();
+            }
+
             if (IsModifier(vk))
             {
                 return PassThrough(wParam, lParam);
@@ -207,9 +218,10 @@ internal sealed class KeyboardHook : IDisposable
 
             if (!isRepeat)
             {
+                _overlayPressed.Add(vk);
                 try
                 {
-                    OverlayKeyDown?.Invoke(vk);
+                    OverlayKeyDown?.Invoke(vk, ShiftDown, AltDown);
                 }
                 catch
                 {
@@ -244,11 +256,11 @@ internal sealed class KeyboardHook : IDisposable
 
         if (isRepeat)
         {
-            if (vk == _scrollRepeatVk)
+            if (_scrollRepeats.TryGetValue(vk, out var centered))
             {
                 if (!paused)
                 {
-                    Raise(vk == VkJ ? ScrollDown : ScrollUp);
+                    RaiseScroll(vk == VkJ, centered);
                 }
 
                 return Suppress();
@@ -301,7 +313,7 @@ internal sealed class KeyboardHook : IDisposable
         {
             if (!ShiftDown && !CtrlDown && !AltDown && !WinDown)
             {
-                if (vk is VkJ or VkK)
+                if ((vk is VkJ or VkK))
                 {
                     if (ShouldPassShortcutKeys?.Invoke() == true)
                     {
@@ -309,9 +321,9 @@ internal sealed class KeyboardHook : IDisposable
                         return PassThrough(wParam, lParam);
                     }
 
-                    _scrollRepeatVk = vk;
+                    _scrollRepeats[vk] = false;
                     DebugLog.Write(vk == VkJ ? "shortcut scrollDown" : "shortcut scrollUp");
-                    Raise(vk == VkJ ? ScrollDown : ScrollUp);
+                    RaiseScroll(vk == VkJ, false);
                     return Suppress();
                 }
 
@@ -326,6 +338,15 @@ internal sealed class KeyboardHook : IDisposable
                     _pendingG = true;
                     _latchedVk = vk;
                     _pendingGTimerId = NativeMethods.SetTimer(IntPtr.Zero, UIntPtr.Zero, PendingGTimeoutMs, IntPtr.Zero);
+                    if (_pendingGTimerId == UIntPtr.Zero)
+                    {
+                        _pendingG = false;
+                        _latchedVk = 0;
+                        NativeMethods.ReplayKey((ushort)VkG);
+                        DebugLog.Write("pending g timer failed; replayed");
+                        return Suppress();
+                    }
+
                     DebugLog.Write("pending g");
                     return Suppress();
                 }
@@ -343,6 +364,19 @@ internal sealed class KeyboardHook : IDisposable
                 Raise(vk == VkH ? GoBack : GoForward);
                 return Suppress();
             }
+            else if (AltDown && !CtrlDown && !ShiftDown && !WinDown && (vk is VkJ or VkK))
+            {
+                if (ShouldPassUnconditionalShortcut?.Invoke() == true)
+                {
+                    DebugLog.Write("centered scroll pass-through");
+                    return PassThrough(wParam, lParam);
+                }
+
+                _scrollRepeats[vk] = true;
+                DebugLog.Write(vk == VkJ ? "shortcut centeredScrollDown" : "shortcut centeredScrollUp");
+                RaiseScroll(vk == VkJ, true);
+                return Suppress();
+            }
         }
 
         return PassThrough(wParam, lParam);
@@ -351,18 +385,13 @@ internal sealed class KeyboardHook : IDisposable
     private IntPtr HandleKeyUp(int vk, IntPtr wParam, IntPtr lParam)
     {
         _pressed.Remove(vk);
-        UpdateModifier(vk, false);
+        _scrollRepeats.Remove(vk);
         if (vk == _latchedVk)
         {
             _latchedVk = 0;
         }
 
-        if (vk == _scrollRepeatVk)
-        {
-            _scrollRepeatVk = 0;
-        }
-
-        if (IsOverlayActive?.Invoke() == true && !IsModifier(vk))
+        if (_overlayPressed.Remove(vk))
         {
             return Suppress();
         }
@@ -392,46 +421,6 @@ internal sealed class KeyboardHook : IDisposable
         }
     }
 
-    private void UpdateModifier(int vk, bool down)
-    {
-        switch (vk)
-        {
-            case NativeMethods.VK_SHIFT:
-                _lshift = _rshift = down;
-                break;
-            case NativeMethods.VK_LSHIFT:
-                _lshift = down;
-                break;
-            case NativeMethods.VK_RSHIFT:
-                _rshift = down;
-                break;
-            case NativeMethods.VK_CONTROL:
-                _lctrl = _rctrl = down;
-                break;
-            case NativeMethods.VK_LCONTROL:
-                _lctrl = down;
-                break;
-            case NativeMethods.VK_RCONTROL:
-                _rctrl = down;
-                break;
-            case NativeMethods.VK_MENU:
-                _lalt = _ralt = down;
-                break;
-            case NativeMethods.VK_LMENU:
-                _lalt = down;
-                break;
-            case NativeMethods.VK_RMENU:
-                _ralt = down;
-                break;
-            case NativeMethods.VK_LWIN:
-                _lwin = down;
-                break;
-            case NativeMethods.VK_RWIN:
-                _rwin = down;
-                break;
-        }
-    }
-
     private static bool IsModifier(int vk) => vk is
         NativeMethods.VK_SHIFT or NativeMethods.VK_LSHIFT or NativeMethods.VK_RSHIFT or
         NativeMethods.VK_CONTROL or NativeMethods.VK_LCONTROL or NativeMethods.VK_RCONTROL or
@@ -448,6 +437,28 @@ internal sealed class KeyboardHook : IDisposable
         try
         {
             action?.Invoke();
+        }
+        catch
+        {
+        }
+    }
+
+    private void RaiseScroll(bool down, bool centered)
+    {
+        try
+        {
+            if (centered)
+            {
+                ScrollCentered?.Invoke(down);
+            }
+            else if (down)
+            {
+                ScrollDown?.Invoke();
+            }
+            else
+            {
+                ScrollUp?.Invoke();
+            }
         }
         catch
         {

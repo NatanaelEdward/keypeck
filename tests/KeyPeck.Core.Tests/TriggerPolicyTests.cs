@@ -58,6 +58,8 @@ public class TriggerPolicyTests
     public void CtrlAltF12_ReturnsPauseToggle()
     {
         Assert.Equal(TriggerAction.PauseToggle, Classify(VkF12, ctrl: true, alt: true));
+        Assert.True(TriggerPolicy.IsPauseHotkey(VkF12, shift: false, ctrl: true, alt: true, win: false, repeat: false));
+        Assert.False(TriggerPolicy.IsPauseHotkey(VkF12, shift: false, ctrl: true, alt: true, win: false, repeat: true));
     }
 
     [Fact]
@@ -99,5 +101,30 @@ public class TriggerPolicyTests
     public void PlainF_ReturnsNone()
     {
         Assert.Equal(TriggerAction.None, Classify(VkF));
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, true)]
+    public void F12WithWrongModifiers_ReturnsNone(bool shift, bool ctrl, bool win)
+    {
+        Assert.Equal(TriggerAction.None, Classify(VkF12, shift: shift, ctrl: ctrl, win: win));
+    }
+
+    [Fact]
+    public void WinAltSemicolon_ReturnsNone()
+    {
+        Assert.Equal(TriggerAction.None, Classify(VkSemicolon, alt: true, win: true));
+    }
+
+    [Fact]
+    public void PauseHotkeyPredicate_RequiresCtrlAltWithoutShiftOrWin()
+    {
+        Assert.True(TriggerPolicy.IsPauseHotkey(VkF12, shift: false, ctrl: true, alt: true, win: false, repeat: false));
+        Assert.False(TriggerPolicy.IsPauseHotkey(VkF12, shift: true, ctrl: true, alt: true, win: false, repeat: false));
+        Assert.False(TriggerPolicy.IsPauseHotkey(VkF12, shift: false, ctrl: true, alt: true, win: true, repeat: false));
+        Assert.False(TriggerPolicy.IsPauseHotkey(VkF12, shift: false, ctrl: true, alt: true, win: false, repeat: true));
     }
 }

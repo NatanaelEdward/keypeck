@@ -33,6 +33,27 @@ public static class BadgePlacer
             }
         }
 
+        for (var step = 1; step <= 8; step++)
+        {
+            var gap = step * 4;
+            var extra = new[]
+            {
+                new PixelRect(target.X, target.Y - badgeHeight - 2 - gap, badgeWidth, badgeHeight),
+                new PixelRect(target.X, target.Bottom + 2 + gap, badgeWidth, badgeHeight),
+                new PixelRect(target.X - badgeWidth - 2 - gap, target.Y, badgeWidth, badgeHeight),
+                new PixelRect(target.Right + 2 + gap, target.Y, badgeWidth, badgeHeight),
+            };
+
+            foreach (var candidate in extra)
+            {
+                var clamped = Clamp(candidate, bounds);
+                if (!IntersectsAny(clamped, occupied))
+                {
+                    return clamped;
+                }
+            }
+        }
+
         return first!.Value;
     }
 

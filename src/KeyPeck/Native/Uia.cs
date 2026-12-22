@@ -9,6 +9,10 @@ internal static class UIA_PropertyIds
     public const int UIA_IsEnabledPropertyId = 30010;
     public const int UIA_IsControlElementPropertyId = 30016;
     public const int UIA_IsOffscreenPropertyId = 30022;
+    public const int UIA_IsExpandCollapsePatternAvailablePropertyId = 30028;
+    public const int UIA_IsInvokePatternAvailablePropertyId = 30031;
+    public const int UIA_IsSelectionItemPatternAvailablePropertyId = 30036;
+    public const int UIA_IsTogglePatternAvailablePropertyId = 30041;
 }
 
 internal static class UIA_ControlTypeIds
@@ -21,11 +25,14 @@ internal static class UIA_ControlTypeIds
     public const int UIA_ListItemControlTypeId = 50007;
     public const int UIA_MenuItemControlTypeId = 50011;
     public const int UIA_RadioButtonControlTypeId = 50013;
+    public const int UIA_SliderControlTypeId = 50015;
+    public const int UIA_SpinnerControlTypeId = 50016;
     public const int UIA_TabItemControlTypeId = 50019;
     public const int UIA_TreeItemControlTypeId = 50024;
     public const int UIA_DataItemControlTypeId = 50029;
     public const int UIA_DocumentControlTypeId = 50030;
     public const int UIA_SplitButtonControlTypeId = 50031;
+    public const int UIA_HeaderItemControlTypeId = 50035;
 }
 
 internal static class UIA_PatternIds

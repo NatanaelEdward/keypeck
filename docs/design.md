@@ -30,6 +30,7 @@ These notes cover how the current build is put together and why.
 | `OverlayManager.cs` | Places badges, sizes hint overlays to their union, and owns overlay lifetimes. |
 | `TrayIcon.cs` | Native tray icon and popup menu. |
 | `SettingsWindow.cs` | Native Win32 settings window. |
+| `StartupRegistration.cs` | Reads and writes the current user's Run key for Start with Windows. |
 | `KeyPeck.Core` | Label matching, grid layout, badge placement, settings storage, typing and trigger rules. |
 
 ## Behaviour
@@ -39,10 +40,12 @@ These notes cover how the current build is put together and why.
 - **Occlusion:** a target is kept only if `WindowFromPoint` at its center or a quarter point resolves to the same top-level window.
 - **Hints:** the overlay window covers only the bounding box of the badges, not the whole monitor.
 - **Grid:** covers the active monitor because it draws a dim layer and grid lines. Up to 196 cells, two-character labels.
-- **Global shortcuts:** `j`/`k` send a mouse-wheel notch to the foreground window, `H`/`L` send `Alt+Left`/`Alt+Right`, and `gi` scans the foreground window for the first visible enabled edit/combo control and clicks it. All three pass through when typing, paused, or in a skipped process. A lone `g` is replayed after 600 ms if `i` doesn't follow.
+- **Global shortcuts:** `j`/`k` send a mouse-wheel notch to the foreground window, `Alt+J`/`Alt+K` do the same at the window center even while typing, `H`/`L` send `Alt+Left`/`Alt+Right`, and `gi` scans the foreground window for the first visible enabled edit/combo control and clicks it. `j`/`k`/`gi`/`H`/`L` pass through when typing, paused, or in a skipped process. A lone `g` is replayed after 600 ms if `i` doesn't follow.
 - **Right-click and single-click:** hold `Shift` while typing a hint label to right-click, or hold `Alt` to single-click. In File Explorer, `Alt` selects the file or folder instead of opening it. In nudge mode, press `R` (or `Shift+Enter`/`Shift+Space`) to right-click, or `Enter`/`Space` to click.
 - **File Explorer:** hinting a `ListItem` or `DataItem` in a `CabinetWClass` or `ExploreWClass` window double-clicks it, so files and folders open instead of only getting selected.
-- **Typing guard:** `Shift+F` and global shortcuts pass through when the foreground process is skipped, the focused element is an edit/combo/data item control, or the legacy focus class is an edit control. The UIA lookup runs on a worker thread that keeps a UI Automation client warm and waits at most 80 ms; a pass-through result is cached for 300 ms per foreground window so typing doesn't pay for UIA on every key.
+- **Typing guard:** `Shift+F` and global shortcuts pass through when the foreground process is skipped, the focused element is an edit/combo/data item control, or the legacy focus class is an edit control. The UIA lookup runs on a worker thread that keeps a UI Automation client warm and waits at most 40 ms. A confirmed edit/combo/data-item result is cached for 300 ms per foreground window; a slow probe falls back to the last confirmed result for that window, and a worker stuck for 2 seconds is abandoned and replaced. `j`/`k`/`g`/`H`/`L` decisions read physical modifier state so a missed key-up can't leave Shift, Ctrl, or Alt stuck.
+- **Settings:** the settings window handles `Tab`/`Shift+Tab`, `Enter` (save), and `Esc` (cancel) through the dialog manager. Running `KeyPeck.exe --settings` while KeyPeck is already running posts a message to the hidden window and opens Settings there. The **Start KeyPeck with Windows** checkbox writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Settings save atomically through a temp file, keep a `.corrupt` copy of unreadable JSON, and normalize a file with both triggers disabled.
+- **Scanning:** the UIA scan includes actionable control types plus controls exposing Invoke, Toggle, SelectionItem, or ExpandCollapse patterns, skips windows fully covered by a higher window, and caps concurrent scans so a hung provider can't lock out hint mode. Badge layout is computed once per session and filtered badges shrink the overlay.
 - **Skips:** browsers are skipped by default. Any skipped process is excluded from scanning for every trigger, including `Alt+;`.
 - **Cancel:** `Esc`, a mouse button press, or a foreground window change ends the session. The mouse click still reaches the app.
 

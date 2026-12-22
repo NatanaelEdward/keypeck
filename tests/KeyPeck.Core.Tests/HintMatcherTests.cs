@@ -102,6 +102,30 @@ public class HintMatcherTests
     }
 
     [Fact]
+    public void Backspace_AfterCompletedLabel_ClearsCompletionAndRestoresPrefix()
+    {
+        var matcher = new HintMatcher(new[] { "ss", "sa", "sd" });
+        matcher.Type('s');
+        matcher.Type('a');
+        Assert.Equal(1, matcher.CompletedIndex);
+
+        Assert.True(matcher.Backspace());
+        Assert.Equal("s", matcher.Prefix);
+        Assert.Null(matcher.CompletedIndex);
+        Assert.Equal(new[] { 0, 1, 2 }, matcher.VisibleIndices);
+    }
+
+    [Fact]
+    public void Type_NoMatchAfterPrefix_LeavesPrefixAndMatchesUnchanged()
+    {
+        var matcher = new HintMatcher(new[] { "ss", "sa", "as" });
+        matcher.Type('s');
+        Assert.Equal(HintKeyResult.NoMatch, matcher.Type('d'));
+        Assert.Equal("s", matcher.Prefix);
+        Assert.Equal(new[] { 0, 1 }, matcher.VisibleIndices);
+    }
+
+    [Fact]
     public void Constructor_RejectsEmptyLabelList()
     {
         Assert.Throws<ArgumentException>(() => new HintMatcher(Array.Empty<string>()));

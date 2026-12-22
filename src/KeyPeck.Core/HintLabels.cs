@@ -3,10 +3,11 @@ namespace KeyPeck.Core;
 public static class HintLabels
 {
     public const string Alphabet = "sadfjklewcmpgh";
+    public const int MaxCount = 1_000_000;
 
     public static IReadOnlyList<string> Generate(int count)
     {
-        if (count < 0)
+        if (count < 0 || count > MaxCount)
         {
             throw new ArgumentOutOfRangeException(nameof(count));
         }
@@ -17,7 +18,7 @@ public static class HintLabels
         }
 
         var length = 1;
-        var capacity = Alphabet.Length;
+        long capacity = Alphabet.Length;
         while (capacity < count)
         {
             length++;

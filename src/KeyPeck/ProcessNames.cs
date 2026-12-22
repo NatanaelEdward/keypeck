@@ -32,6 +32,11 @@ internal static class ProcessNames
             name = string.Empty;
         }
 
+        if (Cache.Count > 256)
+        {
+            Cache.Clear();
+        }
+
         Cache[pid] = (name, now);
         return name;
     }

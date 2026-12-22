@@ -14,19 +14,20 @@ Download `KeyPeck.exe` from the [Releases](https://github.com/NatanaelEdward/key
 
 KeyPeck has no main window. Look for the yellow **f** in the notification area, or under the hidden-icons arrow on the taskbar.
 
-Run `KeyPeck.exe --settings` to open Settings directly.
+Run `KeyPeck.exe --settings` to open Settings directly. If KeyPeck is already running, this opens its Settings window.
 
-To start it with Windows, put a shortcut to `KeyPeck.exe` in `shell:startup`.
+To start it with Windows, tick **Start KeyPeck with Windows** in Settings, or put a shortcut to `KeyPeck.exe` in `shell:startup`.
 
 ## How to use
 
 ### Global shortcuts
 
-These work when you're not typing in a text field, KeyPeck isn't paused, and the app isn't on the skip list. Browsers are skipped by default, so Vimium handles these inside Chrome and Edge.
+These work when you're not typing in a text field, KeyPeck isn't paused, and the app isn't on the skip list. Browsers are skipped by default, so Vimium handles these inside Chrome and Edge. If you're in a text field and want to scroll, use `Alt+J` / `Alt+K`, which scrolls at the center of the foreground window.
 
 | Keys | Action |
 |---|---|
 | `j` / `k` | Scroll down / up in the foreground window. |
+| `Alt+J` / `Alt+K` | Scroll down / up even while typing in a text field, at the window center. |
 | `g` then `i` | Focus the first text input in the foreground window. |
 | `H` / `L` | Go back / forward (`Alt+Left` / `Alt+Right`). |
 
@@ -66,9 +67,9 @@ Press `;` while hints are up, or let KeyPeck open the grid for you when a scan f
 
 ### Pause, tray, and settings
 
-`Ctrl+Alt+F12` pauses and resumes hints. It works when no hint or grid session is open.
+`Ctrl+Alt+F12` pauses and resumes hints. It works even while hints or the grid are open.
 
-Right-click the tray icon for **Pause/Resume**, **Skip web browsers**, **Settings…**, **How to use**, and **Quit**. Double-click the tray icon to open Settings.
+Right-click the tray icon for **Pause/Resume**, **Skip web browsers**, **Settings…**, **How to use**, and **Quit**. Double-click the tray icon to open Settings. Settings supports `Tab` / `Shift+Tab`, `Enter` to save, and `Esc` to cancel.
 
 ![KeyPeck Settings](docs/screenshots/settings.png)
 

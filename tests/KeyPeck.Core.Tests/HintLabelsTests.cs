@@ -93,5 +93,6 @@ public class HintLabelsTests
     public void Generate_NegativeCount_Throws()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => HintLabels.Generate(-1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => HintLabels.Generate(int.MaxValue));
     }
 }

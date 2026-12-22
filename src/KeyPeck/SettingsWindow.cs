@@ -15,6 +15,9 @@ internal static class SettingsWindow
     private const uint IdSave = 105;
     private const uint IdCancel = 106;
     private const uint IdValidation = 107;
+    private const uint IdStartWithWindows = 108;
+    private const uint IdOk = 1;
+    private const uint IdDialogCancel = 2;
     private const int WmCtlColorStatic = 0x0138;
     private const int BkModeTransparent = 1;
     private const int ColorBtnFace = 15;
@@ -27,14 +30,17 @@ internal static class SettingsWindow
     private static IntPtr _shiftFCheck;
     private static IntPtr _altSemicolonCheck;
     private static IntPtr _skipBrowsersCheck;
+    private static IntPtr _startWithWindowsCheck;
     private static IntPtr _extraBox;
     private static IntPtr _validation;
     private static IntPtr _font;
-    private static Action<AppSettings>? _onSave;
     private static Action? _onClosed;
+    private static Func<AppSettings, bool>? _onSave;
     private static double _scale = 1.0;
 
-    public static void Show(IntPtr owner, AppSettings current, Action<AppSettings> onSave, Action onClosed)
+    public static IntPtr Handle => _hwnd;
+
+    public static void Show(IntPtr owner, AppSettings current, Func<AppSettings, bool> onSave, Action onClosed)
     {
         if (_hwnd != IntPtr.Zero)
         {
@@ -57,8 +63,8 @@ internal static class SettingsWindow
             unchecked((int)0x80000000),
             unchecked((int)0x80000000),
             S(464),
-            S(470),
-            IntPtr.Zero,
+            S(494),
+            owner,
             IntPtr.Zero,
             hInstance,
             IntPtr.Zero);
@@ -92,8 +98,9 @@ internal static class SettingsWindow
         _altSemicolonCheck = CreateCheckBox("Enable Alt+; fallback trigger (never blocked by typing)", 16, 66, 430, 22, IdAltSemicolon);
         _skipBrowsersCheck = CreateCheckBox("Skip web browsers (Chrome, Edge, Firefox, Brave, Opera, Vivaldi)", 16, 92, 430, 22, IdSkipBrowsers);
         CreateStatic("Skipped browsers keep using your Vimium extension.", 34, 116, 410, 18);
-        CreateStatic("Extra apps to skip", 16, 148, 420, 20);
-        CreateStatic("One process name per line (for example: notepad or excel.exe).", 16, 170, 430, 18);
+        _startWithWindowsCheck = CreateCheckBox("Start KeyPeck with Windows", 16, 140, 430, 22, IdStartWithWindows);
+        CreateStatic("Extra apps to skip", 16, 172, 420, 20);
+        CreateStatic("One process name per line (for example: notepad or excel.exe).", 16, 194, 430, 18);
 
         _extraBox = CreateControl(
             "EDIT",
@@ -101,19 +108,20 @@ internal static class SettingsWindow
             NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_BORDER | NativeMethods.WS_VSCROLL
                 | NativeMethods.WS_TABSTOP | NativeMethods.ES_MULTILINE | NativeMethods.ES_AUTOVSCROLL | NativeMethods.ES_WANTRETURN,
             16,
-            192,
+            216,
             432,
             116,
             IdExtra);
 
-        _validation = CreateStatic(string.Empty, 16, 314, 432, 20);
-        CreateStatic("j/k scroll, gi focus input, H/L back/forward. Ctrl+Alt+F12 pauses. Shift+label right-clicks, Alt+label single-clicks.", 16, 338, 432, 34);
-        CreateControl("BUTTON", "Save", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.BS_DEFPUSHBUTTON, 270, 388, 84, 28, IdSave);
-        CreateControl("BUTTON", "Cancel", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP, 362, 388, 84, 28, IdCancel);
+        _validation = CreateStatic(string.Empty, 16, 338, 432, 20);
+        CreateStatic("j/k or Alt+J/K scroll, gi focus input, H/L back/forward. Ctrl+Alt+F12 pauses. Shift+label right-clicks, Alt+label single-clicks.", 16, 362, 432, 34);
+        CreateControl("BUTTON", "Save", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.BS_DEFPUSHBUTTON, 270, 412, 84, 28, IdSave);
+        CreateControl("BUTTON", "Cancel", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP, 362, 412, 84, 28, IdCancel);
 
         SetCheck(_shiftFCheck, current.UseShiftF);
         SetCheck(_altSemicolonCheck, current.UseAltSemicolon);
         SetCheck(_skipBrowsersCheck, current.SkipBrowsers);
+        SetCheck(_startWithWindowsCheck, StartupRegistration.IsEnabled());
         NativeMethods.SetWindowTextW(_extraBox, string.Join("\r\n", current.ExtraSkippedProcesses));
 
         NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOW);
@@ -197,11 +205,15 @@ internal static class SettingsWindow
                 var code = (uint)((wParam.ToInt64() >> 16) & 0xFFFF);
                 if (code == 0)
                 {
-                    if (id == IdSave)
+                    if (id is IdShiftF or IdAltSemicolon or IdSkipBrowsers or IdStartWithWindows)
+                    {
+                        NativeMethods.SetWindowTextW(_validation, string.Empty);
+                    }
+                    else if (id == IdSave || id == IdOk)
                     {
                         Save();
                     }
-                    else if (id == IdCancel)
+                    else if (id == IdCancel || id == IdDialogCancel)
                     {
                         NativeMethods.DestroyWindow(hWnd);
                     }
@@ -225,6 +237,7 @@ internal static class SettingsWindow
                 _shiftFCheck = IntPtr.Zero;
                 _altSemicolonCheck = IntPtr.Zero;
                 _skipBrowsersCheck = IntPtr.Zero;
+                _startWithWindowsCheck = IntPtr.Zero;
                 _extraBox = IntPtr.Zero;
                 _validation = IntPtr.Zero;
                 _onSave = null;
@@ -257,6 +270,12 @@ internal static class SettingsWindow
         NativeMethods.GetWindowTextW(_extraBox, builder, builder.Capacity);
         var lines = builder.ToString().Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
 
+        var startWithWindows = GetCheck(_startWithWindowsCheck);
+        if (startWithWindows != StartupRegistration.IsEnabled())
+        {
+            StartupRegistration.SetEnabled(startWithWindows);
+        }
+
         var updated = new AppSettings
         {
             UseShiftF = shiftF,
@@ -265,7 +284,11 @@ internal static class SettingsWindow
             ExtraSkippedProcesses = AppSettings.NormalizeProcesses(lines),
         };
 
-        _onSave?.Invoke(updated);
+        if (_onSave?.Invoke(updated) == false)
+        {
+            return;
+        }
+
         if (_hwnd != IntPtr.Zero)
         {
             NativeMethods.DestroyWindow(_hwnd);

@@ -12,13 +12,26 @@ public sealed class AppSettings
         "vivaldi",
     };
 
+    private List<string> _extraSkippedProcesses = new();
+    private HashSet<string>? _normalizedExtraProcesses;
+
     public bool UseShiftF { get; set; } = true;
 
     public bool UseAltSemicolon { get; set; } = true;
 
     public bool SkipBrowsers { get; set; } = true;
 
-    public List<string> ExtraSkippedProcesses { get; set; } = new();
+    public List<string> ExtraSkippedProcesses
+    {
+        get => _extraSkippedProcesses;
+        set
+        {
+            _extraSkippedProcesses = value ?? new List<string>();
+            _normalizedExtraProcesses = null;
+        }
+    }
+
+    public bool HasEnabledTrigger => UseShiftF || UseAltSemicolon;
 
     public bool ShouldSkipProcess(string? processName)
     {
@@ -33,8 +46,13 @@ public sealed class AppSettings
             return true;
         }
 
-        return NormalizeProcesses(ExtraSkippedProcesses).Contains(normalized, StringComparer.OrdinalIgnoreCase);
+        return NormalizedExtraProcesses.Contains(normalized);
     }
+
+    private HashSet<string> NormalizedExtraProcesses =>
+        _normalizedExtraProcesses ??= new HashSet<string>(
+            NormalizeProcesses(_extraSkippedProcesses),
+            StringComparer.OrdinalIgnoreCase);
 
     public static string NormalizeProcessName(string? processName)
     {

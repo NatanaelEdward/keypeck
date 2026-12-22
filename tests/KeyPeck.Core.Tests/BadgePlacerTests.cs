@@ -71,6 +71,25 @@ public class BadgePlacerTests
     }
 
     [Fact]
+    public void Place_AllFixedCandidatesOccupied_UsesOutwardSearch()
+    {
+        var occupied = new List<PixelRect>
+        {
+            Badge(102, 102),
+            Badge(268, 102),
+            Badge(102, 128),
+            Badge(268, 128),
+            Badge(100, 78),
+            Badge(100, 152),
+            Badge(185, 115),
+        };
+
+        var result = BadgePlacer.Place(Target, BadgeW, BadgeH, Bounds, occupied);
+        Assert.False(BadgePlacer.IntersectsAny(result, occupied));
+        Assert.True(result.X >= Bounds.X && result.Y >= Bounds.Y && result.Right <= Bounds.Right && result.Bottom <= Bounds.Bottom);
+    }
+
+    [Fact]
     public void Place_TargetAtBottomRight_StaysFullyInsideBounds()
     {
         var bounds = new PixelRect(0, 0, 500, 500);

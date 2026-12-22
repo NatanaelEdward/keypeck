@@ -78,13 +78,13 @@ internal sealed class HintController : IDisposable
         _dispatcher.Post(Cancel);
     }
 
-    public void RequestScroll(bool down)
+    public void RequestScroll(bool down, bool center = false)
     {
         _dispatcher.Post(() =>
         {
             if (_state == State.Idle && !_paused)
             {
-                _executor.Scroll(down);
+                _ = Task.Run(() => _executor.Scroll(down, center));
             }
         });
     }
@@ -111,12 +111,12 @@ internal sealed class HintController : IDisposable
         });
     }
 
-    public void HandleHookKey(int vkCode)
+    public void HandleHookKey(int vkCode, bool shift, bool alt)
     {
         if (IsActive)
         {
             DebugLog.Write($"HandleHookKey vk=0x{vkCode:X2} state={_state}");
-            _dispatcher.Post(() => ProcessKey(vkCode));
+            _dispatcher.Post(() => ProcessKey(vkCode, shift, alt));
         }
     }
 
@@ -147,36 +147,44 @@ internal sealed class HintController : IDisposable
 
     private void StartHintMode()
     {
-        if (Volatile.Read(ref _activeFlag) == 0)
+        try
         {
-            return;
-        }
+            if (Volatile.Read(ref _activeFlag) == 0)
+            {
+                return;
+            }
 
-        if (_paused)
+            if (_paused)
+            {
+                SetInactive();
+                return;
+            }
+
+            _foregroundHwnd = NativeMethods.GetForegroundWindow();
+            if (_foregroundHwnd == IntPtr.Zero)
+            {
+                SetInactive();
+                return;
+            }
+
+            _activeMonitor = _overlays.GetMonitorForWindow(_foregroundHwnd);
+            DebugLog.Write($"StartHintMode foreground=0x{_foregroundHwnd.ToInt64():X} monitor={_activeMonitor.Bounds}");
+            _generation++;
+            _scanCts?.Cancel();
+            _scanCts = new CancellationTokenSource();
+            _state = State.Scanning;
+            _mouseHook.Install();
+            NativeMethods.SetTimer(_timerWindow, new UIntPtr(ForegroundTimerId), 150, IntPtr.Zero);
+
+            var generation = _generation;
+            var cts = _scanCts;
+            _ = RunScanAsync(generation, _foregroundHwnd, cts);
+        }
+        catch (Exception ex)
         {
+            DebugLog.Write("StartHintMode failed: " + ex);
             SetInactive();
-            return;
         }
-
-        _foregroundHwnd = NativeMethods.GetForegroundWindow();
-        if (_foregroundHwnd == IntPtr.Zero)
-        {
-            SetInactive();
-            return;
-        }
-
-        _activeMonitor = _overlays.GetMonitorForWindow(_foregroundHwnd);
-        DebugLog.Write($"StartHintMode foreground=0x{_foregroundHwnd.ToInt64():X} monitor={_activeMonitor.Bounds}");
-        _generation++;
-        _scanCts?.Cancel();
-        _scanCts = new CancellationTokenSource();
-        _state = State.Scanning;
-        _mouseHook.Install();
-        NativeMethods.SetTimer(_timerWindow, new UIntPtr(ForegroundTimerId), 150, IntPtr.Zero);
-
-        var generation = _generation;
-        var cts = _scanCts;
-        _ = RunScanAsync(generation, _foregroundHwnd, cts);
     }
 
     private async Task RunScanAsync(int generation, IntPtr foregroundHwnd, CancellationTokenSource cts)
@@ -195,11 +203,17 @@ internal sealed class HintController : IDisposable
             {
                 cts.Cancel();
                 Observe(scanTask);
-                _dispatcher.Post(EnterGrid);
+                _dispatcher.Post(() =>
+                {
+                    if (generation == _generation && _state == State.Scanning && IsActive)
+                    {
+                        EnterGrid();
+                    }
+                });
                 return;
             }
 
-            IReadOnlyList<HintTarget> targets;
+            IReadOnlyList<HintTarget>? targets;
             try
             {
                 targets = await scanTask.ConfigureAwait(false);
@@ -213,6 +227,19 @@ internal sealed class HintController : IDisposable
                 targets = Array.Empty<HintTarget>();
             }
 
+            if (targets == null)
+            {
+                DebugLog.Write("Scan busy; falling back to grid");
+                _dispatcher.Post(() =>
+                {
+                    if (generation == _generation && _state == State.Scanning && IsActive)
+                    {
+                        EnterGrid();
+                    }
+                });
+                return;
+            }
+
             _dispatcher.Post(() => OnScanCompleted(generation, targets));
         }
         catch (OperationCanceledException)
@@ -222,7 +249,7 @@ internal sealed class HintController : IDisposable
         {
             _dispatcher.Post(() =>
             {
-                if (generation == _generation && _state == State.Scanning)
+                if (generation == _generation && _state == State.Scanning && IsActive)
                 {
                     EnterGrid();
                 }
@@ -253,7 +280,7 @@ internal sealed class HintController : IDisposable
 
     private void EnterGrid()
     {
-        if (_activeMonitor == null)
+        if (!IsActive || _activeMonitor == null)
         {
             Cancel();
             return;
@@ -266,20 +293,20 @@ internal sealed class HintController : IDisposable
         _overlays.ShowGrid(_activeMonitor, _gridCells, _gridMatcher.Prefix);
     }
 
-    private void ProcessKey(int vk)
+    private void ProcessKey(int vk, bool shift, bool alt)
     {
-        if (_state == State.Idle)
-        {
-            return;
-        }
-
-        DebugLog.Write($"ProcessKey vk=0x{vk:X2} state={_state}");
         if (vk == NativeMethods.VK_ESCAPE)
         {
             Cancel();
             return;
         }
 
+        if (_state == State.Idle)
+        {
+            return;
+        }
+
+        DebugLog.Write($"ProcessKey vk=0x{vk:X2} state={_state}");
         switch (_state)
         {
             case State.Scanning:
@@ -293,7 +320,7 @@ internal sealed class HintController : IDisposable
                 break;
 
             case State.Hints:
-                ProcessHintsKey(vk);
+                ProcessHintsKey(vk, shift, alt);
                 break;
 
             case State.Grid:
@@ -301,12 +328,12 @@ internal sealed class HintController : IDisposable
                 break;
 
             case State.Nudge:
-                ProcessNudgeKey(vk);
+                ProcessNudgeKey(vk, shift, alt);
                 break;
         }
     }
 
-    private void ProcessHintsKey(int vk)
+    private void ProcessHintsKey(int vk, bool shift, bool alt)
     {
         if (_matcher == null)
         {
@@ -350,8 +377,8 @@ internal sealed class HintController : IDisposable
                 ShowHintMatches();
                 return;
             case HintKeyResult.Completed:
-                var rightClick = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_SHIFT) & 0x8000) != 0;
-                var singleClick = !rightClick && (NativeMethods.GetAsyncKeyState(NativeMethods.VK_MENU) & 0x8000) != 0;
+                var rightClick = shift;
+                var singleClick = !shift && alt;
                 CompleteHint(_matcher.CompletedIndex ?? -1, rightClick, singleClick);
                 return;
         }
@@ -438,7 +465,7 @@ internal sealed class HintController : IDisposable
         _state = State.Nudge;
     }
 
-    private void ProcessNudgeKey(int vk)
+    private void ProcessNudgeKey(int vk, bool shift, bool alt)
     {
         if (_activeMonitor == null)
         {
@@ -454,7 +481,6 @@ internal sealed class HintController : IDisposable
             return;
         }
 
-        var shift = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_SHIFT) & 0x8000) != 0;
         if (vk == 0x52 || ((vk is NativeMethods.VK_RETURN or NativeMethods.VK_SPACE) && shift))
         {
             var x = _nudgeX;
@@ -486,7 +512,6 @@ internal sealed class HintController : IDisposable
             return;
         }
 
-        var alt = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_MENU) & 0x8000) != 0;
         (_nudgeX, _nudgeY) = PointerNudge.Move(_nudgeX, _nudgeY, direction.Value, shift, alt, _activeMonitor.Bounds);
         NativeMethods.SetCursorPos(_nudgeX, _nudgeY);
     }
@@ -537,6 +562,7 @@ internal sealed class HintController : IDisposable
         NativeMethods.KillTimer(_timerWindow, new UIntPtr(ForegroundTimerId));
         _mouseHook.Uninstall();
         _overlays.HideAll();
+        _activeMonitor = null;
         _targets = Array.Empty<HintTarget>();
         _labels = Array.Empty<string>();
         _matcher = null;

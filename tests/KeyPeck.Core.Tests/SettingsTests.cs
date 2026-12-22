@@ -53,6 +53,34 @@ public class SettingsTests : IDisposable
         Assert.True(loaded.UseAltSemicolon);
         Assert.True(loaded.SkipBrowsers);
         Assert.Empty(loaded.ExtraSkippedProcesses);
+        Assert.True(File.Exists(SettingsPath + ".corrupt"));
+    }
+
+    [Fact]
+    public void Load_BothTriggersDisabled_NormalizesToShiftF()
+    {
+        File.WriteAllText(SettingsPath, "{\"UseShiftF\":false,\"UseAltSemicolon\":false}");
+        var loaded = new SettingsStore(SettingsPath).Load();
+        Assert.True(loaded.UseShiftF);
+        Assert.False(loaded.UseAltSemicolon);
+    }
+
+    [Fact]
+    public void Save_LeavesNoTemporaryFile()
+    {
+        var store = new SettingsStore(SettingsPath);
+        store.Save(new AppSettings());
+        Assert.False(File.Exists(SettingsPath + ".tmp"));
+        Assert.True(File.Exists(SettingsPath));
+    }
+
+    [Fact]
+    public void ExtraSkippedProcesses_NullAssignment_BecomesEmpty()
+    {
+        var settings = new AppSettings { ExtraSkippedProcesses = null! };
+        Assert.Empty(settings.ExtraSkippedProcesses);
+        Assert.False(settings.ShouldSkipProcess(null));
+        Assert.False(settings.ShouldSkipProcess("   "));
     }
 
     [Fact]

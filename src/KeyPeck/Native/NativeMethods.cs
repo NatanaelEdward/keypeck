@@ -381,7 +381,11 @@ internal static partial class NativeMethods
 
     public static void LeftClick(int x, int y)
     {
-        SetCursorPos(x, y);
+        if (!SetCursorPos(x, y))
+        {
+            return;
+        }
+
         Thread.Sleep(15);
         LeftClickAtCursor();
     }
@@ -398,7 +402,11 @@ internal static partial class NativeMethods
 
     public static void DoubleClick(int x, int y)
     {
-        SetCursorPos(x, y);
+        if (!SetCursorPos(x, y))
+        {
+            return;
+        }
+
         Thread.Sleep(15);
         for (var i = 0; i < 2; i++)
         {
@@ -412,7 +420,11 @@ internal static partial class NativeMethods
 
     public static void RightClick(int x, int y)
     {
-        SetCursorPos(x, y);
+        if (!SetCursorPos(x, y))
+        {
+            return;
+        }
+
         Thread.Sleep(15);
         RightClickAtCursor();
     }

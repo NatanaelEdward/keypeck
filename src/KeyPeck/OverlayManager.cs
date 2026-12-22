@@ -7,6 +7,10 @@ internal sealed class OverlayManager : IDisposable
 {
     private readonly List<MonitorInfo> _monitors;
     private readonly Dictionary<IntPtr, LayeredOverlay> _overlays = new();
+    private IReadOnlyList<HintTarget>? _cachedTargets;
+    private IReadOnlyList<string>? _cachedLabels;
+    private Dictionary<IntPtr, MonitorInfo>? _cachedMonitors;
+    private Dictionary<IntPtr, List<HintBadgeLayout>>? _cachedBadges;
 
     public OverlayManager()
     {
@@ -15,6 +19,8 @@ internal sealed class OverlayManager : IDisposable
 
     public MonitorInfo GetMonitorForWindow(IntPtr hwnd)
     {
+        _monitors.Clear();
+        _monitors.AddRange(Monitors.Enumerate());
         var handle = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
         return ResolveMonitor(handle);
     }
@@ -25,49 +31,33 @@ internal sealed class OverlayManager : IDisposable
         string prefix,
         IReadOnlySet<int>? visibleIndices = null)
     {
-        var monitorsByHandle = new Dictionary<IntPtr, MonitorInfo>();
-        var occupied = new Dictionary<IntPtr, List<PixelRect>>();
+        EnsureHintLayout(targets, labels);
+        if (_cachedMonitors == null || _cachedBadges == null)
+        {
+            return;
+        }
+
         var visibleBadges = new Dictionary<IntPtr, List<OverlayBadge>>();
         var unionBounds = new Dictionary<IntPtr, PixelRect>();
-
-        for (var i = 0; i < targets.Count && i < labels.Count; i++)
+        foreach (var (handle, entries) in _cachedBadges)
         {
-            var target = targets[i];
-            var label = labels[i];
-            if (label.Length == 0)
+            foreach (var entry in entries)
             {
-                continue;
-            }
+                if (visibleIndices != null && !visibleIndices.Contains(entry.Index))
+                {
+                    continue;
+                }
 
-            var monitor = ResolveMonitor(target.MonitorHandle);
-            if (!monitorsByHandle.ContainsKey(monitor.Handle))
-            {
-                monitorsByHandle[monitor.Handle] = monitor;
-                occupied[monitor.Handle] = new List<PixelRect>();
-                visibleBadges[monitor.Handle] = new List<OverlayBadge>();
-            }
+                if (!visibleBadges.TryGetValue(handle, out var badges))
+                {
+                    badges = new List<OverlayBadge>();
+                    visibleBadges[handle] = badges;
+                }
 
-            var (width, height) = HintBadgeSize(label, monitor);
-            var badgeRect = BadgePlacer.Place(target.Bounds, width, height, monitor.Bounds, occupied[monitor.Handle]);
-            occupied[monitor.Handle].Add(badgeRect);
-
-            var badge = new OverlayBadge(label, prefix.Length, badgeRect, IsGrid: false);
-            if (visibleIndices == null || visibleIndices.Contains(i))
-            {
-                visibleBadges[monitor.Handle].Add(badge);
-            }
-
-            if (unionBounds.TryGetValue(monitor.Handle, out var union))
-            {
-                var left = Math.Min(union.X, badgeRect.X);
-                var top = Math.Min(union.Y, badgeRect.Y);
-                var right = Math.Max(union.Right, badgeRect.Right);
-                var bottom = Math.Max(union.Bottom, badgeRect.Bottom);
-                unionBounds[monitor.Handle] = new PixelRect(left, top, right - left, bottom - top);
-            }
-            else
-            {
-                unionBounds[monitor.Handle] = badgeRect;
+                badges.Add(new OverlayBadge(entry.Label, prefix.Length, entry.Rect, IsGrid: false));
+                unionBounds[handle] = unionBounds.TryGetValue(handle, out var union)
+                    ? Union(union, entry.Rect)
+                    : entry.Rect;
             }
         }
 
@@ -79,7 +69,7 @@ internal sealed class OverlayManager : IDisposable
                 continue;
             }
 
-            var monitor = monitorsByHandle[handle];
+            var monitor = _cachedMonitors[handle];
             var overlay = GetOrCreateOverlay(handle);
             overlay.Render(bounds, badges, cells: null, dim: false, monitor.DpiScaleX, monitor.DpiScaleY);
             shown.Add(handle);
@@ -125,11 +115,57 @@ internal sealed class OverlayManager : IDisposable
         }
 
         _overlays.Clear();
+        _cachedTargets = null;
+        _cachedLabels = null;
+        _cachedMonitors = null;
+        _cachedBadges = null;
     }
 
     public void Dispose()
     {
         HideAll();
+    }
+
+    private void EnsureHintLayout(IReadOnlyList<HintTarget> targets, IReadOnlyList<string> labels)
+    {
+        if (ReferenceEquals(_cachedTargets, targets)
+            && ReferenceEquals(_cachedLabels, labels)
+            && _cachedMonitors != null
+            && _cachedBadges != null)
+        {
+            return;
+        }
+
+        var monitorsByHandle = new Dictionary<IntPtr, MonitorInfo>();
+        var occupied = new Dictionary<IntPtr, List<PixelRect>>();
+        var badgesByHandle = new Dictionary<IntPtr, List<HintBadgeLayout>>();
+        for (var i = 0; i < targets.Count && i < labels.Count; i++)
+        {
+            var target = targets[i];
+            var label = labels[i];
+            if (label.Length == 0)
+            {
+                continue;
+            }
+
+            var monitor = ResolveMonitor(target.MonitorHandle);
+            if (!monitorsByHandle.ContainsKey(monitor.Handle))
+            {
+                monitorsByHandle[monitor.Handle] = monitor;
+                occupied[monitor.Handle] = new List<PixelRect>();
+                badgesByHandle[monitor.Handle] = new List<HintBadgeLayout>();
+            }
+
+            var (width, height) = HintBadgeSize(label, monitor);
+            var badgeRect = BadgePlacer.Place(target.Bounds, width, height, monitor.Bounds, occupied[monitor.Handle]);
+            occupied[monitor.Handle].Add(badgeRect);
+            badgesByHandle[monitor.Handle].Add(new HintBadgeLayout(i, label, badgeRect));
+        }
+
+        _cachedTargets = targets;
+        _cachedLabels = labels;
+        _cachedMonitors = monitorsByHandle;
+        _cachedBadges = badgesByHandle;
     }
 
     private MonitorInfo ResolveMonitor(IntPtr handle)
@@ -181,6 +217,15 @@ internal sealed class OverlayManager : IDisposable
         }
     }
 
+    private static PixelRect Union(PixelRect a, PixelRect b)
+    {
+        var left = Math.Min(a.X, b.X);
+        var top = Math.Min(a.Y, b.Y);
+        var right = Math.Max(a.Right, b.Right);
+        var bottom = Math.Max(a.Bottom, b.Bottom);
+        return new PixelRect(left, top, right - left, bottom - top);
+    }
+
     private static (int Width, int Height) HintBadgeSize(string label, MonitorInfo monitor) => (
         (int)Math.Ceiling((9 * label.Length + 12) * monitor.DpiScaleX),
         (int)Math.Ceiling(19 * monitor.DpiScaleY));
@@ -188,4 +233,6 @@ internal sealed class OverlayManager : IDisposable
     private static (int Width, int Height) GridBadgeSize(string label, MonitorInfo monitor) => (
         (int)Math.Ceiling((10 * label.Length + 16) * monitor.DpiScaleX),
         (int)Math.Ceiling(24 * monitor.DpiScaleY));
+
+    private sealed record HintBadgeLayout(int Index, string Label, PixelRect Rect);
 }

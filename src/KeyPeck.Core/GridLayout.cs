@@ -16,8 +16,8 @@ public static class GridLayout
         var rows = (int)Math.Round(
             Math.Sqrt(MaxCells * (double)monitorBounds.Height / monitorBounds.Width),
             MidpointRounding.AwayFromZero);
-        rows = Math.Clamp(rows, 1, MaxCells);
-        var cols = Math.Min(MaxCells / rows, Math.Max(1, monitorBounds.Width));
+        rows = Math.Clamp(rows, 1, Math.Min(MaxCells, monitorBounds.Height));
+        var cols = Math.Min(MaxCells / rows, Math.Max(1, Math.Min(monitorBounds.Width, MaxCells)));
         cols = Math.Max(1, cols);
 
         var count = cols * rows;

@@ -5,6 +5,8 @@ namespace KeyPeck;
 
 internal sealed class ActionExecutor
 {
+    private readonly object _scrollLock = new();
+
     public Task ExecuteAsync(HintTarget target, bool isForeground, bool rightClick = false, bool singleClick = false) =>
         Task.Factory.StartNew(
             () => Execute(target, isForeground, rightClick, singleClick),
@@ -12,34 +14,40 @@ internal sealed class ActionExecutor
             TaskCreationOptions.LongRunning,
             TaskScheduler.Default);
 
-    public void Scroll(bool down)
+    public void Scroll(bool down, bool center = false)
     {
-        try
+        lock (_scrollLock)
         {
-            var foreground = NativeMethods.GetForegroundWindow();
-            if (foreground == IntPtr.Zero)
+            try
             {
-                return;
-            }
+                var foreground = NativeMethods.GetForegroundWindow();
+                if (foreground == IntPtr.Zero)
+                {
+                    return;
+                }
 
-            var restoreCursor = false;
-            NativeMethods.GetCursorPos(out var original);
-            if (NativeMethods.GetWindowRect(foreground, out var rect)
-                && !(original.X >= rect.Left && original.X < rect.Right && original.Y >= rect.Top && original.Y < rect.Bottom))
-            {
-                NativeMethods.SetCursorPos(rect.Left + (rect.Right - rect.Left) / 2, rect.Top + (rect.Bottom - rect.Top) / 2);
-                restoreCursor = true;
-            }
+                var restoreCursor = false;
+                NativeMethods.GetCursorPos(out var original);
+                if (NativeMethods.GetWindowRect(foreground, out var rect))
+                {
+                    var inside = original.X >= rect.Left && original.X < rect.Right && original.Y >= rect.Top && original.Y < rect.Bottom;
+                    if (center || !inside)
+                    {
+                        NativeMethods.SetCursorPos(rect.Left + (rect.Right - rect.Left) / 2, rect.Top + (rect.Bottom - rect.Top) / 2);
+                        restoreCursor = true;
+                    }
+                }
 
-            NativeMethods.MouseWheel(down ? -120 : 120);
-            if (restoreCursor)
-            {
-                Thread.Sleep(40);
-                NativeMethods.SetCursorPos(original.X, original.Y);
+                NativeMethods.MouseWheel(down ? -120 : 120);
+                if (restoreCursor)
+                {
+                    Thread.Sleep(40);
+                    NativeMethods.SetCursorPos(original.X, original.Y);
+                }
             }
-        }
-        catch
-        {
+            catch
+            {
+            }
         }
     }
 
@@ -190,8 +198,16 @@ internal sealed class ActionExecutor
     {
         try
         {
+            WaitForModifierRelease(rightClick ? NativeMethods.VK_SHIFT : singleClick ? NativeMethods.VK_MENU : 0);
+
             if (target.ControlTypeName == "DesktopIcon")
             {
+                var desktopHit = NativeMethods.WindowFromPoint(new NativeMethods.POINT { X = target.ClickX, Y = target.ClickY });
+                if (desktopHit == IntPtr.Zero || NativeMethods.GetAncestor(desktopHit, NativeMethods.GA_ROOT) != target.WindowHandle)
+                {
+                    return;
+                }
+
                 if (rightClick)
                 {
                     NativeMethods.RightClick(target.ClickX, target.ClickY);
@@ -238,7 +254,7 @@ internal sealed class ActionExecutor
                 return;
             }
 
-            if (target.ControlTypeName is "Edit" or "ComboBox" or "DataItem")
+            if (target.ControlTypeName is "Edit" or "ComboBox")
             {
                 NativeMethods.LeftClick(target.ClickX, target.ClickY);
                 return;
@@ -255,6 +271,36 @@ internal sealed class ActionExecutor
         {
         }
     }
+
+    private static bool WaitForModifierRelease(int vk)
+    {
+        if (vk == 0)
+        {
+            return true;
+        }
+
+        var deadline = Environment.TickCount64 + 400;
+        while (Environment.TickCount64 < deadline)
+        {
+            if (!IsModifierDown(vk))
+            {
+                return true;
+            }
+
+            Thread.Sleep(10);
+        }
+
+        return false;
+    }
+
+    private static bool IsModifierDown(int vk) => vk switch
+    {
+        NativeMethods.VK_SHIFT => IsKeyDown(NativeMethods.VK_LSHIFT) || IsKeyDown(NativeMethods.VK_RSHIFT) || IsKeyDown(NativeMethods.VK_SHIFT),
+        NativeMethods.VK_MENU => IsKeyDown(NativeMethods.VK_LMENU) || IsKeyDown(NativeMethods.VK_RMENU) || IsKeyDown(NativeMethods.VK_MENU),
+        _ => IsKeyDown(vk),
+    };
+
+    private static bool IsKeyDown(int vk) => (NativeMethods.GetAsyncKeyState(vk) & 0x8000) != 0;
 
     private static bool IsExplorerWindow(IntPtr hwnd)
     {

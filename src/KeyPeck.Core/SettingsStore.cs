@@ -30,9 +30,19 @@ public sealed class SettingsStore
             var json = File.ReadAllText(Path);
             var settings = JsonSerializer.Deserialize(json, SettingsJsonContext.Default.AppSettings) ?? new AppSettings();
             settings.ExtraSkippedProcesses = AppSettings.NormalizeProcesses(settings.ExtraSkippedProcesses);
+            if (!settings.HasEnabledTrigger)
+            {
+                settings.UseShiftF = true;
+            }
+
             return settings;
         }
-        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
+        catch (JsonException)
+        {
+            TryBackupCorruptFile();
+            return new AppSettings();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             return new AppSettings();
         }
@@ -41,6 +51,11 @@ public sealed class SettingsStore
     public void Save(AppSettings settings)
     {
         settings.ExtraSkippedProcesses = AppSettings.NormalizeProcesses(settings.ExtraSkippedProcesses);
+        if (!settings.HasEnabledTrigger)
+        {
+            settings.UseShiftF = true;
+        }
+
         var directory = System.IO.Path.GetDirectoryName(Path);
         if (!string.IsNullOrEmpty(directory))
         {
@@ -48,7 +63,39 @@ public sealed class SettingsStore
         }
 
         var json = JsonSerializer.Serialize(settings, SettingsJsonContext.Default.AppSettings);
-        File.WriteAllText(Path, json);
+        var tempPath = Path + ".tmp";
+        try
+        {
+            File.WriteAllText(tempPath, json);
+            File.Move(tempPath, Path, overwrite: true);
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private void TryBackupCorruptFile()
+    {
+        try
+        {
+            if (File.Exists(Path))
+            {
+                File.Copy(Path, Path + ".corrupt", overwrite: true);
+            }
+        }
+        catch
+        {
+        }
     }
 }
 
