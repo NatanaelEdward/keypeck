@@ -1,0 +1,53 @@
+namespace VimiumDesktop.Core;
+
+public enum FocusKind
+{
+    Unknown,
+    Edit,
+    ComboBox,
+    DataItem,
+    Document,
+    Button,
+    Other,
+}
+
+public readonly record struct FocusSnapshot(FocusKind Kind, string? LegacyClassName, bool TimedOut = false);
+
+public static class TypingGuardPolicy
+{
+    private static readonly HashSet<string> EditClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Edit",
+        "RichEdit",
+        "RichEdit20A",
+        "RichEdit20W",
+        "RichEdit50W",
+        "Scintilla",
+    };
+
+    public static bool ShouldPassThrough(FocusSnapshot snapshot)
+    {
+        if (snapshot.TimedOut)
+        {
+            return true;
+        }
+
+        if (snapshot.Kind is FocusKind.Unknown or FocusKind.Edit or FocusKind.ComboBox or FocusKind.DataItem)
+        {
+            return true;
+        }
+
+        return IsLegacyEditClass(snapshot.LegacyClassName);
+    }
+
+    public static bool IsLegacyEditClass(string? className)
+    {
+        if (string.IsNullOrWhiteSpace(className))
+        {
+            return false;
+        }
+
+        var name = className.Trim();
+        return EditClasses.Contains(name) || name.Contains(".EDIT.", StringComparison.OrdinalIgnoreCase);
+    }
+}
