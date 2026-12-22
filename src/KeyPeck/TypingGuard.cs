@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using System.Text;
-using Interop.UIAutomationClient;
 using KeyPeck.Core;
 using KeyPeck.Native;
 
@@ -87,27 +86,33 @@ internal sealed class TypingGuard
         {
             var task = Task.Run(() =>
             {
-                IUIAutomation? uia = null;
-                IUIAutomationElement? element = null;
                 try
                 {
-                    uia = new CUIAutomation();
-                    element = uia.GetFocusedElement();
-                    if (element == null)
+                    using var uia = UiaClient.TryCreate();
+                    if (uia == null)
                     {
-                        return new FocusSnapshot(FocusKind.Unknown, legacyClass);
+                        return new FocusSnapshot(FocusKind.Unknown, legacyClass, TimedOut: true);
                     }
 
-                    return new FocusSnapshot(MapKind(element.CurrentControlType), legacyClass);
+                    IntPtr element = IntPtr.Zero;
+                    try
+                    {
+                        element = uia.GetFocusedElement();
+                        if (element == IntPtr.Zero)
+                        {
+                            return new FocusSnapshot(FocusKind.Unknown, legacyClass);
+                        }
+
+                        return new FocusSnapshot(MapKind(UiaClient.GetCurrentControlType(element)), legacyClass);
+                    }
+                    finally
+                    {
+                        ComRelease.Release(element);
+                    }
                 }
                 catch
                 {
                     return new FocusSnapshot(FocusKind.Unknown, legacyClass, TimedOut: true);
-                }
-                finally
-                {
-                    ComRelease.Release(element);
-                    ComRelease.Release(uia);
                 }
             });
 

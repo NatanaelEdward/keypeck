@@ -1,22 +1,17 @@
-using System.Runtime.InteropServices;
-
 namespace KeyPeck;
 
-internal static class ComRelease
+internal static unsafe class ComRelease
 {
-    public static void Release(object? instance)
+    public static void Release(IntPtr instance)
     {
-        if (instance is null)
+        if (instance == IntPtr.Zero)
         {
             return;
         }
 
         try
         {
-            if (Marshal.IsComObject(instance))
-            {
-                Marshal.FinalReleaseComObject(instance);
-            }
+            ((delegate* unmanaged[Stdcall]<IntPtr, uint>)(*(void***)instance)[2])(instance);
         }
         catch
         {

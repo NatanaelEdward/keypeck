@@ -1,17 +1,10 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace KeyPeck.Core;
 
 public sealed class SettingsStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNameCaseInsensitive = true,
-        AllowTrailingCommas = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-    };
-
     public SettingsStore(string path)
     {
         Path = path;
@@ -35,7 +28,7 @@ public sealed class SettingsStore
             }
 
             var json = File.ReadAllText(Path);
-            var settings = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? new AppSettings();
+            var settings = JsonSerializer.Deserialize(json, SettingsJsonContext.Default.AppSettings) ?? new AppSettings();
             settings.ExtraSkippedProcesses = AppSettings.NormalizeProcesses(settings.ExtraSkippedProcesses);
             return settings;
         }
@@ -54,7 +47,17 @@ public sealed class SettingsStore
             Directory.CreateDirectory(directory);
         }
 
-        var json = JsonSerializer.Serialize(settings, JsonOptions);
+        var json = JsonSerializer.Serialize(settings, SettingsJsonContext.Default.AppSettings);
         File.WriteAllText(Path, json);
     }
+}
+
+[JsonSourceGenerationOptions(
+    WriteIndented = true,
+    PropertyNameCaseInsensitive = true,
+    AllowTrailingCommas = true,
+    ReadCommentHandling = JsonCommentHandling.Skip)]
+[JsonSerializable(typeof(AppSettings))]
+internal partial class SettingsJsonContext : JsonSerializerContext
+{
 }

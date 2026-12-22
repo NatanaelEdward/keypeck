@@ -1,4 +1,3 @@
-using Interop.UIAutomationClient;
 using KeyPeck.Core;
 using KeyPeck.Native;
 
@@ -73,53 +72,68 @@ internal sealed class ActionExecutor
         }
 
         var virtualScreen = Monitors.GetVirtualScreen();
-        IUIAutomation? uia = null;
-        IUIAutomationElement? root = null;
-        IUIAutomationCacheRequest? cache = null;
-        IUIAutomationCondition? condition = null;
-        IUIAutomationElementArray? elements = null;
+        using var uia = UiaClient.TryCreate();
+        if (uia == null)
+        {
+            return;
+        }
+
+        IntPtr root = IntPtr.Zero;
+        IntPtr cache = IntPtr.Zero;
+        IntPtr condition = IntPtr.Zero;
+        IntPtr elements = IntPtr.Zero;
         try
         {
-            uia = new CUIAutomation();
             root = uia.ElementFromHandle(foreground);
-            if (root == null)
+            if (root == IntPtr.Zero)
             {
                 return;
             }
 
             cache = uia.CreateCacheRequest();
-            cache.AddProperty(UIA_PropertyIds.UIA_ControlTypePropertyId);
-            cache.AddProperty(UIA_PropertyIds.UIA_BoundingRectanglePropertyId);
-            cache.AddProperty(UIA_PropertyIds.UIA_IsEnabledPropertyId);
-            cache.AddProperty(UIA_PropertyIds.UIA_IsOffscreenPropertyId);
-            cache.AutomationElementMode = AutomationElementMode.AutomationElementMode_None;
+            if (cache == IntPtr.Zero)
+            {
+                return;
+            }
+
+            UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_ControlTypePropertyId);
+            UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_BoundingRectanglePropertyId);
+            UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_IsEnabledPropertyId);
+            UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_IsOffscreenPropertyId);
+            UiaClient.CacheSetElementMode(cache, AutomationElementMode.AutomationElementMode_None);
 
             foreach (var controlTypeId in new[] { UIA_ControlTypeIds.UIA_EditControlTypeId, UIA_ControlTypeIds.UIA_ComboBoxControlTypeId })
             {
                 condition = uia.CreatePropertyCondition(UIA_PropertyIds.UIA_ControlTypePropertyId, controlTypeId);
-                elements = root.FindAllBuildCache(TreeScope.TreeScope_Descendants, condition, cache);
-                if (elements == null)
+                elements = condition == IntPtr.Zero
+                    ? IntPtr.Zero
+                    : UiaClient.FindAllBuildCache(root, TreeScope.TreeScope_Descendants, condition, cache);
+                if (elements == IntPtr.Zero)
                 {
+                    ComRelease.Release(condition);
+                    condition = IntPtr.Zero;
                     continue;
                 }
 
                 var bestScore = int.MaxValue;
                 var clickX = 0;
                 var clickY = 0;
-                var count = elements.Length;
+                var count = UiaClient.GetArrayLength(elements);
                 for (var i = 0; i < count; i++)
                 {
-                    IUIAutomationElement? element = null;
+                    IntPtr element = IntPtr.Zero;
                     try
                     {
-                        element = elements.GetElement(i);
-                        if (element == null || element.CachedIsEnabled == 0 || element.CachedIsOffscreen != 0)
+                        element = UiaClient.GetArrayElement(elements, i);
+                        if (element == IntPtr.Zero
+                            || UiaClient.GetCachedIsEnabled(element) == 0
+                            || UiaClient.GetCachedIsOffscreen(element) != 0)
                         {
                             continue;
                         }
 
-                        var rect = element.CachedBoundingRectangle;
-                        var bounds = new PixelRect(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
+                        var rect = UiaClient.GetCachedBoundingRectangle(element);
+                        var bounds = new PixelRect(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top);
                         if (bounds.Width < 4 || bounds.Height < 4 || !bounds.Intersects(virtualScreen))
                         {
                             continue;
@@ -149,9 +163,9 @@ internal sealed class ActionExecutor
                 }
 
                 ComRelease.Release(elements);
-                elements = null;
+                elements = IntPtr.Zero;
                 ComRelease.Release(condition);
-                condition = null;
+                condition = IntPtr.Zero;
 
                 if (bestScore != int.MaxValue)
                 {
@@ -169,7 +183,6 @@ internal sealed class ActionExecutor
             ComRelease.Release(condition);
             ComRelease.Release(cache);
             ComRelease.Release(root);
-            ComRelease.Release(uia);
         }
     }
 
@@ -229,52 +242,79 @@ internal sealed class ActionExecutor
 
     private static bool TryPatternAction(int x, int y)
     {
-        IUIAutomation? uia = null;
-        IUIAutomationElement? element = null;
+        using var uia = UiaClient.TryCreate();
+        if (uia == null)
+        {
+            return false;
+        }
+
+        IntPtr element = IntPtr.Zero;
         try
         {
-            uia = new CUIAutomation();
-            element = uia.ElementFromPoint(new tagPOINT { x = x, y = y });
-            if (element == null || element.CurrentIsEnabled == 0)
+            element = uia.ElementFromPoint(x, y);
+            if (element == IntPtr.Zero || UiaClient.GetCurrentIsEnabled(element) == 0)
             {
                 return false;
             }
 
-            var pattern = element.GetCurrentPattern(UIA_PatternIds.UIA_InvokePatternId);
-            if (pattern is IUIAutomationInvokePattern invoke)
+            var pattern = UiaClient.GetCurrentPattern(element, UIA_PatternIds.UIA_InvokePatternId);
+            if (pattern != IntPtr.Zero)
             {
-                invoke.Invoke();
-                return true;
-            }
-
-            pattern = element.GetCurrentPattern(UIA_PatternIds.UIA_TogglePatternId);
-            if (pattern is IUIAutomationTogglePattern toggle)
-            {
-                toggle.Toggle();
-                return true;
-            }
-
-            pattern = element.GetCurrentPattern(UIA_PatternIds.UIA_SelectionItemPatternId);
-            if (pattern is IUIAutomationSelectionItemPattern selection)
-            {
-                selection.Select();
-                return true;
-            }
-
-            pattern = element.GetCurrentPattern(UIA_PatternIds.UIA_ExpandCollapsePatternId);
-            if (pattern is IUIAutomationExpandCollapsePattern expandCollapse)
-            {
-                var state = expandCollapse.CurrentExpandCollapseState;
-                if (state == ExpandCollapseState.ExpandCollapseState_Collapsed)
+                try
                 {
-                    expandCollapse.Expand();
-                    return true;
+                    return UiaClient.Invoke(pattern);
                 }
-
-                if (state == ExpandCollapseState.ExpandCollapseState_Expanded)
+                finally
                 {
-                    expandCollapse.Collapse();
-                    return true;
+                    ComRelease.Release(pattern);
+                }
+            }
+
+            pattern = UiaClient.GetCurrentPattern(element, UIA_PatternIds.UIA_TogglePatternId);
+            if (pattern != IntPtr.Zero)
+            {
+                try
+                {
+                    return UiaClient.Toggle(pattern);
+                }
+                finally
+                {
+                    ComRelease.Release(pattern);
+                }
+            }
+
+            pattern = UiaClient.GetCurrentPattern(element, UIA_PatternIds.UIA_SelectionItemPatternId);
+            if (pattern != IntPtr.Zero)
+            {
+                try
+                {
+                    return UiaClient.Select(pattern);
+                }
+                finally
+                {
+                    ComRelease.Release(pattern);
+                }
+            }
+
+            pattern = UiaClient.GetCurrentPattern(element, UIA_PatternIds.UIA_ExpandCollapsePatternId);
+            if (pattern != IntPtr.Zero)
+            {
+                try
+                {
+                    var state = UiaClient.GetExpandCollapseState(pattern);
+                    if (state == ExpandCollapseState.ExpandCollapseState_Collapsed)
+                    {
+                        return UiaClient.Expand(pattern);
+                    }
+
+                    if (state == ExpandCollapseState.ExpandCollapseState_Expanded)
+                    {
+                        return UiaClient.Collapse(pattern);
+                    }
+                }
+                finally
+                {
+                    ComRelease.Release(pattern);
                 }
             }
 
@@ -287,7 +327,6 @@ internal sealed class ActionExecutor
         finally
         {
             ComRelease.Release(element);
-            ComRelease.Release(uia);
         }
     }
 }
