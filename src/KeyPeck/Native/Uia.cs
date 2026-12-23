@@ -6,6 +6,7 @@ internal static class UIA_PropertyIds
 {
     public const int UIA_BoundingRectanglePropertyId = 30001;
     public const int UIA_ControlTypePropertyId = 30003;
+    public const int UIA_NamePropertyId = 30005;
     public const int UIA_IsKeyboardFocusablePropertyId = 30009;
     public const int UIA_IsEnabledPropertyId = 30010;
     public const int UIA_ClassNamePropertyId = 30012;
@@ -226,38 +227,21 @@ internal sealed unsafe class UiaClient : IDisposable
 
     public static int GetCachedIsOffscreen(IntPtr element) => GetInt(element, 70);
 
-    public static string GetCachedClassName(IntPtr element)
-    {
-        IntPtr result = IntPtr.Zero;
-        var hr = ((delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)(*(void***)element)[62])(element, &result);
-        if (hr < 0 || result == IntPtr.Zero)
-        {
-            return string.Empty;
-        }
+    public static string GetCachedName(IntPtr element) => GetBstr(element, 55);
 
-        try
-        {
-            return Marshal.PtrToStringBSTR(result) ?? string.Empty;
-        }
-        finally
-        {
-            SysFreeString(result);
-        }
-    }
+    public static string GetCachedClassName(IntPtr element) => GetBstr(element, 62);
 
-    public static NativeMethods.RECT GetCachedBoundingRectangle(IntPtr element)
-    {
-        NativeMethods.RECT result = default;
-        var hr = ((delegate* unmanaged[Stdcall]<IntPtr, NativeMethods.RECT*, int>)(*(void***)element)[75])(element, &result);
-        Check(hr);
-        return result;
-    }
+    public static NativeMethods.RECT GetCachedBoundingRectangle(IntPtr element) => GetRect(element, 75);
 
     public static int GetCurrentProcessId(IntPtr element) => GetInt(element, 20);
 
     public static int GetCurrentControlType(IntPtr element) => GetInt(element, 21);
 
+    public static string GetCurrentName(IntPtr element) => GetBstr(element, 23);
+
     public static int GetCurrentIsEnabled(IntPtr element) => GetInt(element, 28);
+
+    public static NativeMethods.RECT GetCurrentBoundingRectangle(IntPtr element) => GetRect(element, 43);
 
     public static IntPtr GetCurrentPattern(IntPtr element, int patternId)
     {
@@ -305,6 +289,33 @@ internal sealed unsafe class UiaClient : IDisposable
     {
         int result = 0;
         var hr = ((delegate* unmanaged[Stdcall]<IntPtr, int*, int>)(*(void***)comObject)[slot])(comObject, &result);
+        Check(hr);
+        return result;
+    }
+
+    private static string GetBstr(IntPtr comObject, int slot)
+    {
+        IntPtr result = IntPtr.Zero;
+        var hr = ((delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)(*(void***)comObject)[slot])(comObject, &result);
+        if (hr < 0 || result == IntPtr.Zero)
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            return Marshal.PtrToStringBSTR(result) ?? string.Empty;
+        }
+        finally
+        {
+            SysFreeString(result);
+        }
+    }
+
+    private static NativeMethods.RECT GetRect(IntPtr comObject, int slot)
+    {
+        NativeMethods.RECT result = default;
+        var hr = ((delegate* unmanaged[Stdcall]<IntPtr, NativeMethods.RECT*, int>)(*(void***)comObject)[slot])(comObject, &result);
         Check(hr);
         return result;
     }

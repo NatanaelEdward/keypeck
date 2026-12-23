@@ -125,6 +125,7 @@ internal sealed class UiaScanner
                     }
 
                     UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_ControlTypePropertyId);
+                    UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_NamePropertyId);
                     UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_BoundingRectanglePropertyId);
                     UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_IsEnabledPropertyId);
                     UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_IsOffscreenPropertyId);
@@ -227,7 +228,8 @@ internal sealed class UiaScanner
                                         clickPoint.Value.Y,
                                         monitorHandle,
                                         window.IsForeground,
-                                        ControlTypeName(UiaClient.GetCachedControlType(element)));
+                                        ControlTypeName(UiaClient.GetCachedControlType(element)),
+                                        UiaClient.GetCachedName(element));
 
                                     if (window.ClassName == "Shell_TrayWnd")
                                     {
@@ -314,6 +316,7 @@ internal sealed class UiaScanner
         try
         {
             UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_ControlTypePropertyId);
+            UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_NamePropertyId);
             UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_BoundingRectanglePropertyId);
             UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_IsEnabledPropertyId);
             UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_IsOffscreenPropertyId);
@@ -334,7 +337,7 @@ internal sealed class UiaScanner
         return condition;
     }
 
-    private static string ControlTypeName(int controlTypeId) => controlTypeId switch
+    internal static string ControlTypeName(int controlTypeId) => controlTypeId switch
     {
         UIA_ControlTypeIds.UIA_ButtonControlTypeId => "Button",
         UIA_ControlTypeIds.UIA_HyperlinkControlTypeId => "Hyperlink",

@@ -9,4 +9,5 @@ internal sealed record HintTarget(
     int ClickY,
     IntPtr MonitorHandle,
     bool IsForeground,
-    string ControlTypeName);
+    string ControlTypeName,
+    string? Name = null);

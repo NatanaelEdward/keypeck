@@ -7,6 +7,10 @@ internal sealed class ActionExecutor
 {
     private const int CursorRestoreDelayMs = 250;
     private const int ModifierReleaseTimeoutMs = 800;
+    private const int UiActionTimeoutMs = 2500;
+    private const int MaxActiveUiActions = 3;
+    private static readonly object UiActionLock = new();
+    private static int _activeUiActions;
     private readonly object _scrollLock = new();
     private readonly Queue<(bool Down, bool Center)> _scrollQueue = new();
     private readonly AutoResetEvent _scrollSignal = new(false);
@@ -195,18 +199,37 @@ internal sealed class ActionExecutor
         }
     }
 
-    public Task FocusFirstInputAsync() =>
-        Task.Factory.StartNew(
-            FocusFirstInput,
-            CancellationToken.None,
-            TaskCreationOptions.LongRunning,
-            TaskScheduler.Default);
-
-    private static void FocusFirstInput()
+    public Task FocusFirstInputAsync()
     {
         var foreground = NativeMethods.GetForegroundWindow();
         if (foreground == IntPtr.Zero)
         {
+            return Task.CompletedTask;
+        }
+
+        return TrackUiAction(() => FocusFirstInput(foreground));
+    }
+
+    private static void FocusFirstInput(IntPtr foreground)
+    {
+        var deadline = Environment.TickCount64 + UiActionTimeoutMs;
+        if (!WaitForModifiersReleased())
+        {
+            if (DebugLog.Enabled)
+            {
+                DebugLog.Write("FocusFirstInput aborted: modifier still held");
+            }
+
+            return;
+        }
+
+        if (NativeMethods.GetForegroundWindow() != foreground)
+        {
+            if (DebugLog.Enabled)
+            {
+                DebugLog.Write("FocusFirstInput aborted: foreground changed");
+            }
+
             return;
         }
 
@@ -241,6 +264,9 @@ internal sealed class ActionExecutor
             UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_IsOffscreenPropertyId);
             UiaClient.CacheSetElementMode(cache, AutomationElementMode.AutomationElementMode_Full);
 
+            var candidates = new List<InputFocusCandidate>();
+            var clickPoints = new List<(int X, int Y)>();
+            var controlTypeOrder = 0;
             foreach (var controlTypeId in new[]
             {
                 UIA_ControlTypeIds.UIA_EditControlTypeId,
@@ -248,6 +274,7 @@ internal sealed class ActionExecutor
                 UIA_ControlTypeIds.UIA_DocumentControlTypeId,
             })
             {
+                var order = controlTypeOrder++;
                 condition = uia.CreatePropertyCondition(UIA_PropertyIds.UIA_ControlTypePropertyId, controlTypeId);
                 elements = condition == IntPtr.Zero
                     ? IntPtr.Zero
@@ -259,9 +286,6 @@ internal sealed class ActionExecutor
                     continue;
                 }
 
-                var bestScore = int.MaxValue;
-                var clickX = 0;
-                var clickY = 0;
                 var count = UiaClient.GetArrayLength(elements);
                 for (var i = 0; i < count; i++)
                 {
@@ -295,13 +319,8 @@ internal sealed class ActionExecutor
                             continue;
                         }
 
-                        var score = bounds.Y * 10000 + bounds.X;
-                        if (score < bestScore)
-                        {
-                            bestScore = score;
-                            clickX = clickPoint.Value.X;
-                            clickY = clickPoint.Value.Y;
-                        }
+                        candidates.Add(new InputFocusCandidate(order, bounds.Y, bounds.X, bounds.Width, bounds.Height));
+                        clickPoints.Add((clickPoint.Value.X, clickPoint.Value.Y));
                     }
                     catch
                     {
@@ -316,13 +335,27 @@ internal sealed class ActionExecutor
                 elements = IntPtr.Zero;
                 ComRelease.Release(condition);
                 condition = IntPtr.Zero;
-
-                if (bestScore != int.MaxValue)
-                {
-                    NativeMethods.LeftClick(clickX, clickY);
-                    return;
-                }
             }
+
+            var chosen = InputFocusPicker.Choose(candidates);
+            if (chosen < 0)
+            {
+                return;
+            }
+
+            var (clickX, clickY) = clickPoints[chosen];
+            if (Environment.TickCount64 > deadline || NativeMethods.GetForegroundWindow() != foreground)
+            {
+                return;
+            }
+
+            var hit = NativeMethods.WindowFromPoint(new NativeMethods.POINT { X = clickX, Y = clickY });
+            if (hit == IntPtr.Zero || NativeMethods.GetAncestor(hit, NativeMethods.GA_ROOT) != foreground)
+            {
+                return;
+            }
+
+            NativeMethods.LeftClick(clickX, clickY);
         }
         catch
         {
@@ -334,6 +367,46 @@ internal sealed class ActionExecutor
             ComRelease.Release(cache);
             ComRelease.Release(root);
         }
+    }
+
+    private static Task? StartUiAction(Action action)
+    {
+        lock (UiActionLock)
+        {
+            if (_activeUiActions >= MaxActiveUiActions)
+            {
+                return null;
+            }
+
+            _activeUiActions++;
+        }
+
+        return Task.Factory.StartNew(
+            () =>
+            {
+                try
+                {
+                    action();
+                }
+                finally
+                {
+                    lock (UiActionLock)
+                    {
+                        _activeUiActions--;
+                    }
+                }
+            },
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
+    }
+
+    private static Task TrackUiAction(Action action)
+    {
+        var work = StartUiAction(action);
+        return work == null
+            ? Task.CompletedTask
+            : Task.WhenAny(work, Task.Delay(UiActionTimeoutMs));
     }
 
     private static bool IsEditableDocument(IntPtr element)
@@ -372,6 +445,16 @@ internal sealed class ActionExecutor
                 if (DebugLog.Enabled)
                 {
                     DebugLog.Write("Execute aborted: modifier still held");
+                }
+
+                return;
+            }
+
+            if (!target.Bounds.Contains(target.ClickX, target.ClickY))
+            {
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write("Execute aborted: point outside cached bounds");
                 }
 
                 return;
@@ -452,7 +535,7 @@ internal sealed class ActionExecutor
                 return;
             }
 
-            if (TryPatternAction(target.ClickX, target.ClickY))
+            if (TryPatternAction(target) != PatternActionOutcome.Click)
             {
                 return;
             }
@@ -501,21 +584,58 @@ internal sealed class ActionExecutor
         return className is "CabinetWClass" or "ExploreWClass";
     }
 
-    private static bool TryPatternAction(int x, int y)
+    private static PatternActionOutcome TryPatternAction(HintTarget target)
+    {
+        var outcome = PatternActionOutcome.Aborted;
+        var deadline = Environment.TickCount64 + UiActionTimeoutMs;
+        var work = StartUiAction(() => outcome = TryPatternActionCore(target, deadline));
+        if (work == null || !work.Wait(UiActionTimeoutMs))
+        {
+            if (DebugLog.Enabled)
+            {
+                DebugLog.Write("Pattern action aborted: UI timeout or task cap");
+            }
+
+            return PatternActionOutcome.Aborted;
+        }
+
+        return outcome;
+    }
+
+    private static PatternActionOutcome TryPatternActionCore(HintTarget target, long deadline)
     {
         using var uia = UiaClient.TryCreate();
         if (uia == null)
         {
-            return false;
+            return PatternActionOutcome.Click;
         }
 
         IntPtr element = IntPtr.Zero;
         try
         {
-            element = uia.ElementFromPoint(x, y);
+            element = uia.ElementFromPoint(target.ClickX, target.ClickY);
             if (element == IntPtr.Zero || UiaClient.GetCurrentIsEnabled(element) == 0)
             {
-                return false;
+                return PatternActionOutcome.Click;
+            }
+
+            var rect = UiaClient.GetCurrentBoundingRectangle(element);
+            var bounds = new PixelRect(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top);
+            if (UiaScanner.ControlTypeName(UiaClient.GetCurrentControlType(element)) != target.ControlTypeName
+                || !string.Equals(UiaClient.GetCurrentName(element), target.Name ?? string.Empty, StringComparison.Ordinal)
+                || bounds != target.Bounds)
+            {
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write($"Pattern action aborted: target changed type={target.ControlTypeName} name={target.Name}");
+                }
+
+                return PatternActionOutcome.Aborted;
+            }
+
+            if (Environment.TickCount64 > deadline)
+            {
+                return PatternActionOutcome.Aborted;
             }
 
             var pattern = UiaClient.GetCurrentPattern(element, UIA_PatternIds.UIA_InvokePatternId);
@@ -523,7 +643,12 @@ internal sealed class ActionExecutor
             {
                 try
                 {
-                    return UiaClient.Invoke(pattern);
+                    if (Environment.TickCount64 > deadline)
+                    {
+                        return PatternActionOutcome.Aborted;
+                    }
+
+                    return UiaClient.Invoke(pattern) ? PatternActionOutcome.Handled : PatternActionOutcome.Click;
                 }
                 finally
                 {
@@ -536,7 +661,12 @@ internal sealed class ActionExecutor
             {
                 try
                 {
-                    return UiaClient.Toggle(pattern);
+                    if (Environment.TickCount64 > deadline)
+                    {
+                        return PatternActionOutcome.Aborted;
+                    }
+
+                    return UiaClient.Toggle(pattern) ? PatternActionOutcome.Handled : PatternActionOutcome.Click;
                 }
                 finally
                 {
@@ -549,7 +679,12 @@ internal sealed class ActionExecutor
             {
                 try
                 {
-                    return UiaClient.Select(pattern);
+                    if (Environment.TickCount64 > deadline)
+                    {
+                        return PatternActionOutcome.Aborted;
+                    }
+
+                    return UiaClient.Select(pattern) ? PatternActionOutcome.Handled : PatternActionOutcome.Click;
                 }
                 finally
                 {
@@ -563,14 +698,19 @@ internal sealed class ActionExecutor
                 try
                 {
                     var state = UiaClient.GetExpandCollapseState(pattern);
+                    if (Environment.TickCount64 > deadline)
+                    {
+                        return PatternActionOutcome.Aborted;
+                    }
+
                     if (state == ExpandCollapseState.ExpandCollapseState_Collapsed)
                     {
-                        return UiaClient.Expand(pattern);
+                        return UiaClient.Expand(pattern) ? PatternActionOutcome.Handled : PatternActionOutcome.Click;
                     }
 
                     if (state == ExpandCollapseState.ExpandCollapseState_Expanded)
                     {
-                        return UiaClient.Collapse(pattern);
+                        return UiaClient.Collapse(pattern) ? PatternActionOutcome.Handled : PatternActionOutcome.Click;
                     }
                 }
                 finally
@@ -579,15 +719,22 @@ internal sealed class ActionExecutor
                 }
             }
 
-            return false;
+            return PatternActionOutcome.Click;
         }
         catch
         {
-            return false;
+            return PatternActionOutcome.Click;
         }
         finally
         {
             ComRelease.Release(element);
         }
+    }
+
+    private enum PatternActionOutcome
+    {
+        Click,
+        Handled,
+        Aborted,
     }
 }
