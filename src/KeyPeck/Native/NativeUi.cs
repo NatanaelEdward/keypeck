@@ -14,10 +14,12 @@ internal static partial class NativeMethods
     public const uint WS_VSCROLL = 0x00200000;
     public const uint WS_BORDER = 0x00800000;
     public const uint WS_GROUP = 0x00020000;
+    public const uint WS_CLIPSIBLINGS = 0x04000000;
     public const uint WS_CLIPCHILDREN = 0x02000000;
 
     public const uint WS_EX_TOPMOST = 0x00000008;
     public const uint WS_EX_DLGMODALFRAME = 0x00000001;
+    public const uint WS_EX_CONTROLPARENT = 0x00010000;
 
     public const int SW_HIDE = 0;
     public const int SW_SHOWNOACTIVATE = 4;
@@ -38,6 +40,8 @@ internal static partial class NativeMethods
     public const uint WM_SETFONT = 0x0030;
     public const uint WM_CONTEXTMENU = 0x007B;
     public const uint WM_NCHITTEST = 0x0084;
+    public const uint WM_GETTEXT = 0x000D;
+    public const uint WM_GETTEXTLENGTH = 0x000E;
     public const uint WM_COMMAND = 0x0111;
     public const uint WM_TIMER = 0x0113;
     public const uint WM_LBUTTONDBLCLK = 0x0203;
@@ -55,6 +59,7 @@ internal static partial class NativeMethods
     public const uint ES_MULTILINE = 0x0004;
     public const uint ES_AUTOVSCROLL = 0x0040;
     public const uint ES_AUTOHSCROLL = 0x0080;
+    public const uint ES_READONLY = 0x0800;
     public const uint ES_WANTRETURN = 0x1000;
     public const uint SS_NOPREFIX = 0x0080;
 
@@ -381,6 +386,9 @@ internal static partial class NativeMethods
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")]
+    public static extern IntPtr SendMessageText(IntPtr hWnd, uint msg, IntPtr wParam, System.Text.StringBuilder lParam);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

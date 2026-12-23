@@ -9,6 +9,7 @@ namespace KeyPeck;
 internal static class SettingsWindow
 {
     private const string ClassName = "KeyPeckSettings";
+    private const string ContentClassName = "KeyPeckSettingsContent";
     private const uint IdOk = 1;
     private const uint IdDialogCancel = 2;
 
@@ -16,6 +17,7 @@ internal static class SettingsWindow
     private const uint IdFull = 102;
     private const uint IdShiftF = 110;
     private const uint IdAltSemicolon = 111;
+    private const uint IdCustomTriggers = 112;
     private const uint IdScrollKeys = 120;
     private const uint IdCenterScrollKeys = 121;
     private const uint IdNavigationKeys = 122;
@@ -39,7 +41,7 @@ internal static class SettingsWindow
     private const uint IdValidation = 170;
 
     private const int LogicalClientWidth = 604;
-    private const int ContentHeightLogical = 450;
+    private const int ContentHeightLogical = 466;
     private const int FooterHeightLogical = 52;
 
     private const int WmCtlColorStatic = 0x0138;
@@ -53,8 +55,11 @@ internal static class SettingsWindow
     private const uint WindowStyle = NativeMethods.WS_CAPTION | NativeMethods.WS_SYSMENU | NativeMethods.WS_CLIPCHILDREN;
 
     private static readonly NativeMethods.WndProc WindowProcDelegate = SettingsWndProc;
+    private static readonly NativeMethods.WndProc ContentProcDelegate = ContentWndProc;
     private static bool _classRegistered;
+    private static bool _contentClassRegistered;
     private static IntPtr _hwnd;
+    private static IntPtr _content;
     private static IntPtr _font;
     private static double _scale = 1.0;
     private static int _dpi = 96;
@@ -69,12 +74,14 @@ internal static class SettingsWindow
     private static int _scrollOffset;
     private static bool _scrollBarShown;
     private static bool _updatingLayout;
+    private static bool _applyingDraft;
     private static uint _focusedId = IdSafe;
 
     private static IntPtr _safeRadio;
     private static IntPtr _fullRadio;
     private static IntPtr _shiftFCheck;
     private static IntPtr _altSemicolonCheck;
+    private static IntPtr _customTriggers;
     private static IntPtr _scrollKeysCheck;
     private static IntPtr _centerScrollKeysCheck;
     private static IntPtr _navigationKeysCheck;
@@ -93,6 +100,17 @@ internal static class SettingsWindow
 
     public static IntPtr Handle => _hwnd;
 
+    public static bool HandlePageKey(int virtualKey)
+    {
+        if (!_scrollBarShown || (virtualKey != VkPrior && virtualKey != VkNext))
+        {
+            return false;
+        }
+
+        HandleVScroll(new IntPtr(virtualKey == VkPrior ? NativeMethods.SB_PAGEUP : NativeMethods.SB_PAGEDOWN));
+        return true;
+    }
+
     private sealed class ControlEntry
     {
         public IntPtr Handle;
@@ -102,6 +120,7 @@ internal static class SettingsWindow
         public int Width;
         public int Height;
         public bool Footer;
+        public bool Annotated;
     }
 
     private sealed class Draft
@@ -123,6 +142,7 @@ internal static class SettingsWindow
         public List<KeyValuePair<string, AppMode>> Entries = new();
         public string ProcessText = string.Empty;
         public int ModeIndex;
+        public string ValidationText = string.Empty;
     }
 
     public static void Show(IntPtr owner, AppSettings current, Func<AppSettings, bool> onSave, Action onClosed)
@@ -233,23 +253,87 @@ internal static class SettingsWindow
 
     private static void EnsureClassRegistered()
     {
-        if (_classRegistered)
+        var hInstance = NativeMethods.GetModuleHandleW(null);
+        var cursor = NativeMethods.LoadCursorW(IntPtr.Zero, NativeMethods.IDC_ARROW);
+        if (!_classRegistered)
+        {
+            var wc = new NativeMethods.WNDCLASSEXW
+            {
+                cbSize = Marshal.SizeOf<NativeMethods.WNDCLASSEXW>(),
+                lpfnWndProc = Marshal.GetFunctionPointerForDelegate(WindowProcDelegate),
+                hInstance = hInstance,
+                hCursor = cursor,
+                hbrBackground = NativeMethods.ColorBtnFace,
+                lpszClassName = ClassName,
+            };
+            var atom = NativeMethods.RegisterClassExW(ref wc);
+            DebugLog.Write($"SettingsWindow RegisterClass atom={atom} err={Marshal.GetLastWin32Error()}");
+            _classRegistered = true;
+        }
+
+        if (!_contentClassRegistered)
+        {
+            var wc = new NativeMethods.WNDCLASSEXW
+            {
+                cbSize = Marshal.SizeOf<NativeMethods.WNDCLASSEXW>(),
+                lpfnWndProc = Marshal.GetFunctionPointerForDelegate(ContentProcDelegate),
+                hInstance = hInstance,
+                hCursor = cursor,
+                hbrBackground = NativeMethods.ColorBtnFace,
+                lpszClassName = ContentClassName,
+            };
+            var atom = NativeMethods.RegisterClassExW(ref wc);
+            DebugLog.Write($"SettingsWindow RegisterClass content atom={atom} err={Marshal.GetLastWin32Error()}");
+            _contentClassRegistered = true;
+        }
+    }
+
+    private static void EnsureContentWindow()
+    {
+        if (_content != IntPtr.Zero || _hwnd == IntPtr.Zero)
         {
             return;
         }
 
-        var wc = new NativeMethods.WNDCLASSEXW
+        _content = NativeMethods.CreateWindowExW(
+            NativeMethods.WS_EX_CONTROLPARENT,
+            ContentClassName,
+            string.Empty,
+            NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_CLIPCHILDREN | NativeMethods.WS_CLIPSIBLINGS,
+            0,
+            0,
+            1,
+            1,
+            _hwnd,
+            IntPtr.Zero,
+            NativeMethods.GetModuleHandleW(null),
+            IntPtr.Zero);
+        if (_content == IntPtr.Zero)
         {
-            cbSize = Marshal.SizeOf<NativeMethods.WNDCLASSEXW>(),
-            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(WindowProcDelegate),
-            hInstance = NativeMethods.GetModuleHandleW(null),
-            hCursor = NativeMethods.LoadCursorW(IntPtr.Zero, NativeMethods.IDC_ARROW),
-            hbrBackground = NativeMethods.ColorBtnFace,
-            lpszClassName = ClassName,
-        };
-        var atom = NativeMethods.RegisterClassExW(ref wc);
-        DebugLog.Write($"SettingsWindow RegisterClass atom={atom} err={Marshal.GetLastWin32Error()}");
-        _classRegistered = true;
+            DebugLog.Write($"SettingsWindow content container create failed err={Marshal.GetLastWin32Error()}");
+        }
+    }
+
+    private static IntPtr ContentWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        switch (msg)
+        {
+            case NativeMethods.WM_COMMAND:
+            case (uint)NativeMethods.WM_MOUSEWHEEL:
+                if (_hwnd != IntPtr.Zero)
+                {
+                    return NativeMethods.SendMessageW(_hwnd, msg, wParam, lParam);
+                }
+
+                return IntPtr.Zero;
+
+            case WmCtlColorStatic:
+                NativeMethods.SetBkMode(wParam, BkModeTransparent);
+                return NativeMethods.GetSysColorBrush(ColorBtnFace);
+
+            default:
+                return NativeMethods.DefWindowProcW(hWnd, msg, wParam, lParam);
+        }
     }
 
     private static int S(int value) => (int)Math.Round(value * _scale);
@@ -369,6 +453,7 @@ internal static class SettingsWindow
             0,
             "Segoe UI");
 
+        EnsureContentWindow();
         Controls.Clear();
         TabStops.Clear();
         ResetHandles();
@@ -377,6 +462,8 @@ internal static class SettingsWindow
         const uint childCheck = NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.BS_AUTOCHECKBOX;
         const uint childButton = NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP;
         const uint childEdit = NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.WS_BORDER | NativeMethods.ES_AUTOHSCROLL;
+        const uint childReadOnly = NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.WS_BORDER
+            | NativeMethods.WS_VSCROLL | NativeMethods.ES_MULTILINE | NativeMethods.ES_READONLY | NativeMethods.ES_AUTOVSCROLL;
 
         AddControl("STATIC", "Profile", childStatic, 16, 8, 286, 15, 0);
         _safeRadio = AddControl("BUTTON", "Safe", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.WS_GROUP | NativeMethods.BS_AUTORADIOBUTTON, 16, 24, 286, 17, IdSafe);
@@ -386,22 +473,40 @@ internal static class SettingsWindow
         _shiftFCheck = AddControl("BUTTON", "Enable Shift+F (passes through while typing)", childCheck | NativeMethods.WS_GROUP, 16, 111, 286, 17, IdShiftF);
         _altSemicolonCheck = AddControl("BUTTON", "Enable Alt+; fallback trigger", childCheck, 16, 129, 286, 17, IdAltSemicolon);
         var customSummary = BuildCustomTriggerSummary(_current ?? new AppSettings());
-        AddControl("STATIC", customSummary, childStatic, 16, 148, 286, 30, 0);
-        AddControl("STATIC", "Global actions (Full profile required)", childStatic, 16, 180, 286, 15, 0);
-        _scrollKeysCheck = AddControl("BUTTON", "Enable j/k scroll", childCheck | NativeMethods.WS_GROUP, 16, 196, 286, 17, IdScrollKeys);
-        _centerScrollKeysCheck = AddControl("BUTTON", "Enable Alt+J/K centered scroll (works while typing)", childCheck, 16, 214, 286, 17, IdCenterScrollKeys);
-        _navigationKeysCheck = AddControl("BUTTON", "Enable H/L back/forward", childCheck, 16, 232, 286, 17, IdNavigationKeys);
-        _focusInputCheck = AddControl("BUTTON", "Enable gi focus input", childCheck, 16, 250, 286, 17, IdFocusInput);
-        AddControl("STATIC", "Options", childStatic, 16, 271, 286, 15, 0);
-        _skipBrowsersCheck = AddControl("BUTTON", "Skip web browsers", childCheck | NativeMethods.WS_GROUP, 16, 287, 286, 17, IdSkipBrowsers);
-        AddControl("STATIC", "(Chrome, Edge, Firefox, Brave, Opera, Vivaldi, and common forks)", childStatic, 16, 305, 286, 28, 0);
-        _autoPauseCheck = AddControl("BUTTON", "Auto-pause for screen readers", childCheck, 16, 335, 286, 17, IdAutoPause);
-        _subgridCheck = AddControl("BUTTON", "Subgrid in nudge mode", childCheck, 16, 353, 286, 17, IdSubgrid);
-        _onlyForegroundCheck = AddControl("BUTTON", "Only label the foreground window", childCheck, 16, 371, 286, 17, IdOnlyForeground);
-        _debugLogCheck = AddControl("BUTTON", "Enable debug log (KEYPECK_DEBUG also enables it)", childCheck, 16, 389, 286, 17, IdDebugLog);
-        _startWithWindowsCheck = AddControl("BUTTON", "Start KeyPeck with Windows", childCheck, 16, 407, 286, 17, IdStartWithWindows);
-        AddControl("STATIC", "Badge scale:", childStatic, 16, 427, 98, 20, 0);
-        _badgeEdit = AddControl("EDIT", string.Empty, childEdit, 118, 425, 56, 22, IdBadgeScale, accessibleName: "Badge scale");
+        _customTriggers = AddControl(
+            "EDIT",
+            customSummary,
+            childReadOnly,
+            16,
+            148,
+            286,
+            44,
+            IdCustomTriggers,
+            accessibleName: "Custom triggers (settings.json)");
+        AddControl("STATIC", "Global actions (Full profile required)", childStatic, 16, 198, 286, 15, 0);
+        _scrollKeysCheck = AddControl("BUTTON", "Enable j/k scroll", childCheck | NativeMethods.WS_GROUP, 16, 214, 286, 17, IdScrollKeys);
+        _centerScrollKeysCheck = AddControl("BUTTON", "Enable Alt+J/K centered scroll (works while typing)", childCheck, 16, 232, 286, 17, IdCenterScrollKeys);
+        _navigationKeysCheck = AddControl("BUTTON", "Enable H/L back/forward", childCheck, 16, 250, 286, 17, IdNavigationKeys);
+        _focusInputCheck = AddControl("BUTTON", "Enable gi focus input", childCheck, 16, 268, 286, 17, IdFocusInput);
+        AddControl("STATIC", "Options", childStatic, 16, 289, 286, 15, 0);
+        _skipBrowsersCheck = AddControl(
+            "BUTTON",
+            "Skip web browsers",
+            childCheck | NativeMethods.WS_GROUP,
+            16,
+            305,
+            286,
+            17,
+            IdSkipBrowsers,
+            accessibleName: "Skip web browsers (Chrome, Edge, Firefox, Brave, Opera, Vivaldi, and common forks)");
+        AddControl("STATIC", "(Chrome, Edge, Firefox, Brave, Opera, Vivaldi, and common forks)", childStatic, 16, 323, 286, 28, 0);
+        _autoPauseCheck = AddControl("BUTTON", "Auto-pause for screen readers", childCheck, 16, 353, 286, 17, IdAutoPause);
+        _subgridCheck = AddControl("BUTTON", "Subgrid in nudge mode", childCheck, 16, 371, 286, 17, IdSubgrid);
+        _onlyForegroundCheck = AddControl("BUTTON", "Only label the foreground window", childCheck, 16, 389, 286, 17, IdOnlyForeground);
+        _debugLogCheck = AddControl("BUTTON", "Enable debug log (KEYPECK_DEBUG also enables it)", childCheck, 16, 407, 286, 17, IdDebugLog);
+        _startWithWindowsCheck = AddControl("BUTTON", "Start KeyPeck with Windows", childCheck, 16, 425, 286, 17, IdStartWithWindows);
+        AddControl("STATIC", "Badge scale:", childStatic, 16, 445, 98, 20, 0);
+        _badgeEdit = AddControl("EDIT", string.Empty, childEdit, 118, 443, 56, 22, IdBadgeScale, accessibleName: "Badge scale");
 
         AddControl("STATIC", "Per-app modes", childStatic, 322, 8, 260, 15, 0);
         AddControl("STATIC", "Pick a running app or type a process name. Full runs enabled actions for that app, HintsOnly allows triggers, Skip blocks KeyPeck there.", childStatic, 322, 25, 260, 42, 0);
@@ -462,6 +567,7 @@ internal static class SettingsWindow
         _fullRadio = IntPtr.Zero;
         _shiftFCheck = IntPtr.Zero;
         _altSemicolonCheck = IntPtr.Zero;
+        _customTriggers = IntPtr.Zero;
         _scrollKeysCheck = IntPtr.Zero;
         _centerScrollKeysCheck = IntPtr.Zero;
         _navigationKeysCheck = IntPtr.Zero;
@@ -495,6 +601,8 @@ internal static class SettingsWindow
         NativeMethods.GetClientRect(_hwnd, out var client);
         var px = S(x);
         var py = footer ? client.Bottom - S(FooterHeightLogical) + S(y) : S(y);
+        var parent = footer || _content == IntPtr.Zero ? _hwnd : _content;
+        var annotated = !string.IsNullOrEmpty(accessibleName);
         var control = NativeMethods.CreateWindowExW(
             0,
             className,
@@ -504,7 +612,7 @@ internal static class SettingsWindow
             py,
             S(width),
             S(createHeight > 0 ? createHeight : height),
-            _hwnd,
+            parent,
             new IntPtr((int)id),
             NativeMethods.GetModuleHandleW(null),
             IntPtr.Zero);
@@ -515,9 +623,9 @@ internal static class SettingsWindow
                 NativeMethods.SendMessageW(control, NativeMethods.WM_SETFONT, _font, new IntPtr(1));
             }
 
-            if (!string.IsNullOrEmpty(accessibleName))
+            if (annotated)
             {
-                AccessibleName.TrySet(control, accessibleName);
+                AccessibleName.TrySet(control, accessibleName!);
             }
         }
 
@@ -530,6 +638,7 @@ internal static class SettingsWindow
             Width = width,
             Height = height,
             Footer = footer,
+            Annotated = annotated,
         };
         Controls.Add(entry);
         if ((style & NativeMethods.WS_TABSTOP) != 0)
@@ -542,11 +651,28 @@ internal static class SettingsWindow
 
     private static void EnforceTabOrder()
     {
-        for (var i = 1; i < TabStops.Count; i++)
+        OrderTabStops(TabStops.FindAll(entry => !entry.Footer));
+        OrderTabStops(TabStops.FindAll(entry => entry.Footer));
+        if (_content != IntPtr.Zero)
         {
             NativeMethods.SetWindowPos(
-                TabStops[i].Handle,
-                TabStops[i - 1].Handle,
+                _content,
+                IntPtr.Zero,
+                0,
+                0,
+                0,
+                0,
+                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+        }
+    }
+
+    private static void OrderTabStops(List<ControlEntry> tabStops)
+    {
+        for (var i = 1; i < tabStops.Count; i++)
+        {
+            NativeMethods.SetWindowPos(
+                tabStops[i].Handle,
+                tabStops[i - 1].Handle,
                 0,
                 0,
                 0,
@@ -569,7 +695,7 @@ internal static class SettingsWindow
 
         return chords.Count == 0
             ? "Custom triggers (settings.json): none"
-            : "Custom triggers (settings.json): " + string.Join(", ", chords);
+            : $"Custom triggers (settings.json): {chords.Count}\r\n{string.Join(", ", chords)}";
     }
 
     private static void ApplyDraftToControls()
@@ -579,36 +705,42 @@ internal static class SettingsWindow
             return;
         }
 
-        SetCheck(_safeRadio, _draft.Profile == UserProfile.Safe);
-        SetCheck(_fullRadio, _draft.Profile == UserProfile.Full);
-        EnsureRadioTabStops();
-        SetCheck(_shiftFCheck, _draft.UseShiftF);
-        SetCheck(_altSemicolonCheck, _draft.UseAltSemicolon);
-        SetCheck(_scrollKeysCheck, _draft.EnableScrollKeys);
-        SetCheck(_centerScrollKeysCheck, _draft.EnableCenterScrollKeys);
-        SetCheck(_navigationKeysCheck, _draft.EnableNavigationKeys);
-        SetCheck(_focusInputCheck, _draft.EnableFocusInput);
-        SetCheck(_skipBrowsersCheck, _draft.SkipBrowsers);
-        SetCheck(_autoPauseCheck, _draft.AutoPauseForScreenReader);
-        SetCheck(_subgridCheck, _draft.SubgridInNudge);
-        SetCheck(_onlyForegroundCheck, _draft.OnlyForeground);
-        SetCheck(_debugLogCheck, _draft.DebugLog);
-        SetCheck(_startWithWindowsCheck, _draft.StartWithWindows);
-        NativeMethods.SetWindowTextW(_badgeEdit, _draft.BadgeScaleText);
-        NativeMethods.SetWindowTextW(_validation, string.Empty);
-
-        if (_modeCombo != IntPtr.Zero)
+        _applyingDraft = true;
+        try
         {
-            NativeMethods.SendMessageW(_modeCombo, NativeMethods.CB_RESETCONTENT, IntPtr.Zero, IntPtr.Zero);
-            SendMessageString(_modeCombo, NativeMethods.CB_ADDSTRING, "Full");
-            SendMessageString(_modeCombo, NativeMethods.CB_ADDSTRING, "HintsOnly");
-            SendMessageString(_modeCombo, NativeMethods.CB_ADDSTRING, "Skip");
-            var modeIndex = Math.Clamp(_draft.ModeIndex, 0, 2);
-            NativeMethods.SendMessageW(_modeCombo, NativeMethods.CB_SETCURSEL, new IntPtr(modeIndex), IntPtr.Zero);
-        }
+            SetRadioState(_draft.Profile);
+            SetCheck(_shiftFCheck, _draft.UseShiftF);
+            SetCheck(_altSemicolonCheck, _draft.UseAltSemicolon);
+            SetCheck(_scrollKeysCheck, _draft.EnableScrollKeys);
+            SetCheck(_centerScrollKeysCheck, _draft.EnableCenterScrollKeys);
+            SetCheck(_navigationKeysCheck, _draft.EnableNavigationKeys);
+            SetCheck(_focusInputCheck, _draft.EnableFocusInput);
+            SetCheck(_skipBrowsersCheck, _draft.SkipBrowsers);
+            SetCheck(_autoPauseCheck, _draft.AutoPauseForScreenReader);
+            SetCheck(_subgridCheck, _draft.SubgridInNudge);
+            SetCheck(_onlyForegroundCheck, _draft.OnlyForeground);
+            SetCheck(_debugLogCheck, _draft.DebugLog);
+            SetCheck(_startWithWindowsCheck, _draft.StartWithWindows);
+            NativeMethods.SetWindowTextW(_badgeEdit, _draft.BadgeScaleText);
 
-        RebuildProcessCombo(_draft.ProcessText);
-        RefreshListBox();
+            if (_modeCombo != IntPtr.Zero)
+            {
+                NativeMethods.SendMessageW(_modeCombo, NativeMethods.CB_RESETCONTENT, IntPtr.Zero, IntPtr.Zero);
+                SendMessageString(_modeCombo, NativeMethods.CB_ADDSTRING, "Full");
+                SendMessageString(_modeCombo, NativeMethods.CB_ADDSTRING, "HintsOnly");
+                SendMessageString(_modeCombo, NativeMethods.CB_ADDSTRING, "Skip");
+                var modeIndex = Math.Clamp(_draft.ModeIndex, 0, 2);
+                NativeMethods.SendMessageW(_modeCombo, NativeMethods.CB_SETCURSEL, new IntPtr(modeIndex), IntPtr.Zero);
+            }
+
+            RebuildProcessCombo(_draft.ProcessText);
+            RefreshListBox();
+            NativeMethods.SetWindowTextW(_validation, _draft.ValidationText);
+        }
+        finally
+        {
+            _applyingDraft = false;
+        }
     }
 
     private static void CaptureDraft()
@@ -637,6 +769,7 @@ internal static class SettingsWindow
             ? NativeMethods.SendMessageW(_modeCombo, NativeMethods.CB_GETCURSEL, IntPtr.Zero, IntPtr.Zero).ToInt64()
             : 0;
         _draft.ModeIndex = modeSelection is >= 0 and <= 2 ? (int)modeSelection : 0;
+        _draft.ValidationText = ReadText(_validation);
     }
 
     private static bool GetCheck(IntPtr control) =>
@@ -651,14 +784,16 @@ internal static class SettingsWindow
         }
     }
 
-    // Win32 drops WS_TABSTOP from an unchecked radio; keep both profile radios reachable with Tab.
-    private static void EnsureRadioTabStops()
+    private static void SetRadioState(UserProfile profile)
     {
-        SetTabStop(_safeRadio);
-        SetTabStop(_fullRadio);
+        SetCheck(_safeRadio, profile == UserProfile.Safe);
+        SetCheck(_fullRadio, profile == UserProfile.Full);
+        SetTabStop(_safeRadio, profile == UserProfile.Safe);
+        SetTabStop(_fullRadio, profile == UserProfile.Full);
     }
 
-    private static void SetTabStop(IntPtr control)
+    // Only the checked radio is a Tab stop; arrow keys move within the group.
+    private static void SetTabStop(IntPtr control, bool enabled)
     {
         if (control == IntPtr.Zero)
         {
@@ -666,9 +801,10 @@ internal static class SettingsWindow
         }
 
         var style = NativeMethods.GetWindowLongPtr(control, NativeMethods.GWL_STYLE).ToInt64();
-        if ((style & NativeMethods.WS_TABSTOP) == 0)
+        var updated = enabled ? style | NativeMethods.WS_TABSTOP : style & ~(long)NativeMethods.WS_TABSTOP;
+        if (updated != style)
         {
-            NativeMethods.SetWindowLongPtr(control, NativeMethods.GWL_STYLE, new IntPtr(style | NativeMethods.WS_TABSTOP));
+            NativeMethods.SetWindowLongPtr(control, NativeMethods.GWL_STYLE, new IntPtr(updated));
         }
     }
 
@@ -700,14 +836,14 @@ internal static class SettingsWindow
             return string.Empty;
         }
 
-        var length = NativeMethods.GetWindowTextLengthW(control);
+        var length = (int)NativeMethods.SendMessageW(control, NativeMethods.WM_GETTEXTLENGTH, IntPtr.Zero, IntPtr.Zero).ToInt64();
         if (length <= 0)
         {
             return string.Empty;
         }
 
         var builder = new StringBuilder(length + 1);
-        NativeMethods.GetWindowTextW(control, builder, builder.Capacity);
+        NativeMethods.SendMessageText(control, NativeMethods.WM_GETTEXT, new IntPtr(length + 1), builder);
         return builder.ToString();
     }
 
@@ -776,7 +912,7 @@ internal static class SettingsWindow
         NativeMethods.SendMessageW(_appList, NativeMethods.LB_RESETCONTENT, IntPtr.Zero, IntPtr.Zero);
         foreach (var entry in _draft.Entries)
         {
-            SendMessageString(_appList, NativeMethods.LB_ADDSTRING, $"{entry.Key} - {entry.Value}");
+            SendMessageString(_appList, NativeMethods.LB_ADDSTRING, $"{entry.Key} — {entry.Value}");
         }
 
         NativeMethods.SendMessageW(_appList, NativeMethods.LB_SETCURSEL, new IntPtr(-1), IntPtr.Zero);
@@ -807,7 +943,7 @@ internal static class SettingsWindow
         _draft.Entries.Add(new KeyValuePair<string, AppMode>(normalized, mode));
         _draft.Entries.Sort((left, right) => string.CompareOrdinal(left.Key, right.Key));
         _draft.ProcessText = normalized;
-        NativeMethods.SetWindowTextW(_validation, string.Empty);
+        ClearValidation();
         RefreshListBox();
         RebuildProcessCombo(normalized);
     }
@@ -827,7 +963,7 @@ internal static class SettingsWindow
         }
 
         _draft.Entries.RemoveAt((int)selected);
-        NativeMethods.SetWindowTextW(_validation, string.Empty);
+        ClearValidation();
         RefreshListBox();
         RebuildProcessCombo(ReadText(_processCombo));
     }
@@ -865,6 +1001,7 @@ internal static class SettingsWindow
         _draft.Entries.Clear();
         _draft.ProcessText = string.Empty;
         _draft.ModeIndex = 0;
+        _draft.ValidationText = string.Empty;
         ApplyDraftToControls();
         ApplyScroll(0);
     }
@@ -883,9 +1020,27 @@ internal static class SettingsWindow
 
     private static void ShowValidation(string message)
     {
+        if (_draft != null)
+        {
+            _draft.ValidationText = message;
+        }
+
         if (_validation != IntPtr.Zero)
         {
             NativeMethods.SetWindowTextW(_validation, message);
+        }
+    }
+
+    private static void ClearValidation()
+    {
+        if (_draft != null)
+        {
+            _draft.ValidationText = string.Empty;
+        }
+
+        if (_validation != IntPtr.Zero)
+        {
+            NativeMethods.SetWindowTextW(_validation, string.Empty);
         }
     }
 
@@ -1044,6 +1199,18 @@ internal static class SettingsWindow
         }
 
         var footerTop = client.Bottom - S(FooterHeightLogical);
+        if (_content != IntPtr.Zero)
+        {
+            NativeMethods.SetWindowPos(
+                _content,
+                IntPtr.Zero,
+                0,
+                0,
+                Math.Max(1, client.Right),
+                Math.Max(1, footerTop),
+                NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+        }
+
         foreach (var entry in Controls)
         {
             if (entry.Handle == IntPtr.Zero)
@@ -1191,6 +1358,7 @@ internal static class SettingsWindow
         }
 
         DestroyChildControls();
+        SetScrollBarVisible(false);
         _dpi = newDpi;
         _scale = _dpi / 96.0;
         _scrollOffset = 0;
@@ -1216,8 +1384,19 @@ internal static class SettingsWindow
         {
             if (entry.Handle != IntPtr.Zero)
             {
+                if (entry.Annotated)
+                {
+                    AccessibleName.ClearName(entry.Handle);
+                }
+
                 NativeMethods.DestroyWindow(entry.Handle);
             }
+        }
+
+        if (_content != IntPtr.Zero)
+        {
+            NativeMethods.DestroyWindow(_content);
+            _content = IntPtr.Zero;
         }
 
         Controls.Clear();
@@ -1235,16 +1414,12 @@ internal static class SettingsWindow
         switch (id)
         {
             case IdSafe:
-                SetCheck(_safeRadio, true);
-                SetCheck(_fullRadio, false);
-                EnsureRadioTabStops();
-                NativeMethods.SetWindowTextW(_validation, string.Empty);
+                SetRadioState(UserProfile.Safe);
+                ClearValidation();
                 break;
             case IdFull:
-                SetCheck(_safeRadio, false);
-                SetCheck(_fullRadio, true);
-                EnsureRadioTabStops();
-                NativeMethods.SetWindowTextW(_validation, string.Empty);
+                SetRadioState(UserProfile.Full);
+                ClearValidation();
                 break;
             case IdShiftF:
             case IdAltSemicolon:
@@ -1258,7 +1433,7 @@ internal static class SettingsWindow
             case IdOnlyForeground:
             case IdDebugLog:
             case IdStartWithWindows:
-                NativeMethods.SetWindowTextW(_validation, string.Empty);
+                ClearValidation();
                 break;
             case IdAddUpdate:
                 AddOrUpdateEntry();
@@ -1308,9 +1483,9 @@ internal static class SettingsWindow
                     return IntPtr.Zero;
                 }
 
-                if (code is NativeMethods.EN_CHANGE or NativeMethods.CBN_EDITCHANGE)
+                if (!_applyingDraft && (code is NativeMethods.EN_CHANGE or NativeMethods.CBN_EDITCHANGE))
                 {
-                    NativeMethods.SetWindowTextW(_validation, string.Empty);
+                    ClearValidation();
                 }
 
                 return IntPtr.Zero;
@@ -1371,15 +1546,8 @@ internal static class SettingsWindow
                     return IntPtr.Zero;
                 }
 
-                if (_scrollBarShown && vk == VkPrior)
+                if (HandlePageKey(vk))
                 {
-                    HandleVScroll(new IntPtr(NativeMethods.SB_PAGEUP));
-                    return IntPtr.Zero;
-                }
-
-                if (_scrollBarShown && vk == VkNext)
-                {
-                    HandleVScroll(new IntPtr(NativeMethods.SB_PAGEDOWN));
                     return IntPtr.Zero;
                 }
 

@@ -148,10 +148,18 @@ internal sealed class App : IDisposable
         {
             var settingsHwnd = SettingsWindow.Handle;
             if (settingsHwnd != IntPtr.Zero
-                && (message.hwnd == settingsHwnd || NativeMethods.IsChild(settingsHwnd, message.hwnd))
-                && NativeMethods.IsDialogMessageW(settingsHwnd, ref message))
+                && (message.hwnd == settingsHwnd || NativeMethods.IsChild(settingsHwnd, message.hwnd)))
             {
-                continue;
+                if (message.message == (uint)NativeMethods.WM_KEYDOWN
+                    && SettingsWindow.HandlePageKey((int)message.wParam.ToInt64()))
+                {
+                    continue;
+                }
+
+                if (NativeMethods.IsDialogMessageW(settingsHwnd, ref message))
+                {
+                    continue;
+                }
             }
 
             NativeMethods.TranslateMessage(ref message);
