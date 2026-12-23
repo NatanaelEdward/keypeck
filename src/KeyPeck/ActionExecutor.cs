@@ -340,18 +340,43 @@ internal sealed class ActionExecutor
             var chosen = InputFocusPicker.Choose(candidates);
             if (chosen < 0)
             {
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write("FocusFirstInput aborted: no visible input candidate");
+                }
+
                 return;
             }
 
             var (clickX, clickY) = clickPoints[chosen];
-            if (Environment.TickCount64 > deadline || NativeMethods.GetForegroundWindow() != foreground)
+            if (Environment.TickCount64 > deadline)
             {
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write("FocusFirstInput aborted: UI timeout");
+                }
+
+                return;
+            }
+
+            if (NativeMethods.GetForegroundWindow() != foreground)
+            {
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write("FocusFirstInput aborted: foreground changed");
+                }
+
                 return;
             }
 
             var hit = NativeMethods.WindowFromPoint(new NativeMethods.POINT { X = clickX, Y = clickY });
             if (hit == IntPtr.Zero || NativeMethods.GetAncestor(hit, NativeMethods.GA_ROOT) != foreground)
             {
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write($"FocusFirstInput aborted: target no longer under point hit={hit}");
+                }
+
                 return;
             }
 
@@ -401,12 +426,24 @@ internal sealed class ActionExecutor
             TaskScheduler.Default);
     }
 
-    private static Task TrackUiAction(Action action)
+    private static async Task TrackUiAction(Action action)
     {
         var work = StartUiAction(action);
-        return work == null
-            ? Task.CompletedTask
-            : Task.WhenAny(work, Task.Delay(UiActionTimeoutMs));
+        if (work == null)
+        {
+            if (DebugLog.Enabled)
+            {
+                DebugLog.Write("FocusFirstInput aborted: UI task cap reached");
+            }
+
+            return;
+        }
+
+        var completed = await Task.WhenAny(work, Task.Delay(UiActionTimeoutMs)).ConfigureAwait(false);
+        if (completed != work && DebugLog.Enabled)
+        {
+            DebugLog.Write("FocusFirstInput aborted: UI task timeout");
+        }
     }
 
     private static bool IsEditableDocument(IntPtr element)
@@ -619,10 +656,28 @@ internal sealed class ActionExecutor
                 return PatternActionOutcome.Click;
             }
 
-            var rect = UiaClient.GetCurrentBoundingRectangle(element);
-            var bounds = new PixelRect(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top);
-            if (UiaScanner.ControlTypeName(UiaClient.GetCurrentControlType(element)) != target.ControlTypeName
-                || !string.Equals(UiaClient.GetCurrentName(element), target.Name ?? string.Empty, StringComparison.Ordinal)
+            PixelRect bounds;
+            string controlTypeName;
+            string name;
+            try
+            {
+                var rect = UiaClient.GetCurrentBoundingRectangle(element);
+                bounds = new PixelRect(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top);
+                controlTypeName = UiaScanner.ControlTypeName(UiaClient.GetCurrentControlType(element));
+                name = UiaClient.GetCurrentName(element);
+            }
+            catch
+            {
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write("Pattern action aborted: target validation failed");
+                }
+
+                return PatternActionOutcome.Aborted;
+            }
+
+            if (controlTypeName != target.ControlTypeName
+                || !string.Equals(name, target.Name ?? string.Empty, StringComparison.Ordinal)
                 || bounds != target.Bounds)
             {
                 if (DebugLog.Enabled)
