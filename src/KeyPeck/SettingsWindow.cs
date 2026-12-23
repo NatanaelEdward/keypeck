@@ -284,7 +284,10 @@ internal static class SettingsWindow
         }
 
         var startWithWindows = GetCheck(_startWithWindowsCheck);
-        if (startWithWindows != StartupRegistration.IsEnabled()
+        if (StartupPolicy.NeedsUpdate(
+                startWithWindows,
+                StartupRegistration.IsEnabled(),
+                StartupRegistration.HasValue())
             && !StartupRegistration.TrySetEnabled(startWithWindows, out var startupError))
         {
             NativeMethods.SetWindowTextW(_validation, startupError ?? "Could not update the startup setting.");

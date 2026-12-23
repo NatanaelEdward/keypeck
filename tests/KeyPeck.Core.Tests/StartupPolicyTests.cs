@@ -81,4 +81,20 @@ public class StartupPolicyTests
         Assert.False(StartupPolicy.IsCurrentCommand("bad\0path", Exe));
         Assert.False(StartupPolicy.IsCurrentCommand("\"bad\0path\"", Exe));
     }
+
+    [Theory]
+    [InlineData(true, false, false, true)]
+    [InlineData(true, true, true, false)]
+    [InlineData(false, true, true, true)]
+    [InlineData(false, false, true, true)]
+    [InlineData(false, false, false, false)]
+    [InlineData(false, true, false, true)]
+    public void NeedsUpdate_CoversEnabledAndStaleValueCases(
+        bool requestedEnabled,
+        bool currentMatches,
+        bool valueExists,
+        bool expected)
+    {
+        Assert.Equal(expected, StartupPolicy.NeedsUpdate(requestedEnabled, currentMatches, valueExists));
+    }
 }

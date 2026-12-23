@@ -39,6 +39,10 @@ public static class StartupPolicy
         return string.Equals(Normalize(path), Normalize(executablePath), StringComparison.OrdinalIgnoreCase);
     }
 
+    // Unchecking must also remove a stale KeyPeck Run value that points at an old exe path.
+    public static bool NeedsUpdate(bool requestedEnabled, bool currentMatches, bool valueExists) =>
+        requestedEnabled != currentMatches || (!requestedEnabled && valueExists);
+
     private static string Normalize(string path)
     {
         var trimmed = path.Trim();

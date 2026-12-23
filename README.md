@@ -24,7 +24,7 @@ To start it with Windows, tick **Start KeyPeck with Windows** in Settings, or pu
 
 These work when you're not typing in a text field, KeyPeck isn't paused, and the app isn't on the skip list. Browsers are skipped by default, so Vimium handles these inside Chrome and Edge; skipped apps' windows are also left out of hint scans. If you're in a text field and want to scroll, use `Alt+J` / `Alt+K`, which scrolls at the center of the foreground window.
 
-`g` waits up to 600 ms for `i`. If another key follows, KeyPeck replays the `g` and that key in order. Switching apps or the typing guard changing before the timeout drops the pending `g`; pausing clears it immediately.
+`g` waits up to 600 ms for `i`. If an ordinary key follows, KeyPeck replays the `g` and that key in order. An enabled trigger (`Shift+F`, `Alt+;`) or a global shortcut (`j`/`k`, `H`/`L`, `Alt+J`/`Alt+K`) runs normally and drops the pending `g` instead of replaying it. Switching apps or the typing guard changing before the timeout drops the pending `g`; pausing clears it immediately.
 
 When a text field has focus, keys type normally (`Shift+F` types `F`). Press `Esc` to leave the field; the app still receives `Esc` first, then KeyPeck moves focus out of the field so shortcuts work again. `gi` focuses the first text input, including modern Notepad's editor. `gi` waits for modifiers to be released like other clicks and rechecks the foreground window before clicking.
 
@@ -93,7 +93,7 @@ The table is the last measurement from v0.5.3, built with .NET 8, on a 1920×108
 | Hints visible | 52 MB / 10.5 MB | 34.5 MB / 6.6 MB |
 | Grid visible | 55 MB / 11 MB | 34.7 MB / 6.7 MB |
 | After closing hints | 44 MB / 10.5 MB | 26.8 MB / 6.6 MB |
-| Published size | 1.04 MiB single exe | 3.37 MiB native exe |
+| Published size | 1.04 MiB single exe | 3.39 MiB native exe |
 
 The .NET 10 NativeAOT build hasn't been re-measured yet; that needs the Visual Studio C++ build tools and Windows SDK, which CI has. A framework-dependent .NET 10 Release JIT build on the same display measured 27.3 MB / 6.9 MB idle, 62.5 / 19.8 MB with hints, 63.1 / 20.0 MB in grid mode, and 47.9 / 12.3 MB after closing hints (working set / private, `KEYPECK_DEBUG` unset). It is a different build type, so don't compare those numbers row for row with the v0.5.3 table.
 

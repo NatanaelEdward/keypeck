@@ -26,6 +26,7 @@ internal sealed class KeyboardHook : IDisposable
     private readonly NativeMethods.LowLevelKeyboardProc _proc;
     private readonly ManualResetEventSlim _ready = new(false);
     private readonly ShortcutStateMachine _machine = new();
+    private readonly ShortcutContext _context = new();
     private readonly KeyReplayWorker _replay = new();
     private IntPtr _hook;
     private Thread? _thread;
@@ -112,14 +113,38 @@ internal sealed class KeyboardHook : IDisposable
         }
 
         _disposed = true;
-        var threadId = Volatile.Read(ref _threadId);
-        if (threadId != 0)
+        var thread = _thread;
+        _thread = null;
+        if (thread != null)
         {
-            NativeMethods.PostThreadMessageW(threadId, NativeMethods.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+            var threadId = Volatile.Read(ref _threadId);
+            if (threadId == 0)
+            {
+                try
+                {
+                    _ready.Wait(1000);
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+
+                threadId = Volatile.Read(ref _threadId);
+            }
+
+            if (threadId != 0)
+            {
+                NativeMethods.PostThreadMessageW(threadId, NativeMethods.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+            }
+
+            var joined = thread.Join(1500);
+            if (!joined && threadId != 0)
+            {
+                NativeMethods.PostThreadMessageW(threadId, NativeMethods.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+                thread.Join(500);
+            }
         }
 
-        _thread?.Join(1500);
-        _thread = null;
+        Volatile.Write(ref _threadId, 0);
         _ready.Dispose();
         _replay.Dispose();
     }
@@ -155,6 +180,7 @@ internal sealed class KeyboardHook : IDisposable
     {
         _current = this;
         Volatile.Write(ref _threadId, NativeMethods.GetCurrentThreadId());
+        NativeMethods.PeekMessageW(out _, IntPtr.Zero, 0, 0, 0);
         InstallOnThread(reinstall: false);
         try
         {
@@ -280,7 +306,7 @@ internal sealed class KeyboardHook : IDisposable
             }
 
             var vk = (int)info.vkCode;
-            var context = CreateContext();
+            var context = UpdateContext();
             // ShortcutStateMachine infers repeats from its pressed table; Escape also needs
             // the non-repeat edge here for the legacy EscapePressed callback.
             var escapeRepeat = vk == VirtualKeys.Escape && _escapeDown;
@@ -311,21 +337,18 @@ internal sealed class KeyboardHook : IDisposable
         }
     }
 
-    private ShortcutContext CreateContext()
+    private ShortcutContext UpdateContext()
     {
-        var overlay = IsOverlayMode != null
+        _context.Paused = IsPaused?.Invoke() ?? false;
+        _context.OverlayMode = IsOverlayMode != null
             ? IsOverlayMode()
             : (IsOverlayActive?.Invoke() == true ? OverlayMode.Hints : OverlayMode.None);
-        return new ShortcutContext
-        {
-            Paused = IsPaused?.Invoke() ?? false,
-            OverlayMode = overlay,
-            ForegroundId = NativeMethods.GetForegroundWindow().ToInt64(),
-            HintsEnabled = ShiftFEnabled?.Invoke() ?? true,
-            AltTriggerEnabled = AltSemicolonEnabled?.Invoke() ?? true,
-            TypingGuardPass = ShouldPassShortcutKeys ?? DefaultGuardPass,
-            UnconditionalPass = ShouldPassUnconditionalShortcut ?? DefaultGuardPass,
-        };
+        _context.ForegroundId = NativeMethods.GetForegroundWindow().ToInt64();
+        _context.HintsEnabled = ShiftFEnabled?.Invoke() ?? true;
+        _context.AltTriggerEnabled = AltSemicolonEnabled?.Invoke() ?? true;
+        _context.TypingGuardPass = ShouldPassShortcutKeys ?? DefaultGuardPass;
+        _context.UnconditionalPass = ShouldPassUnconditionalShortcut ?? DefaultGuardPass;
+        return _context;
     }
 
     private static bool DefaultGuardPass() => false;
@@ -434,7 +457,7 @@ internal sealed class KeyboardHook : IDisposable
                 return;
             }
 
-            var decision = _machine.ProcessPendingGTimeout(CreateContext(), Environment.TickCount64);
+            var decision = _machine.ProcessPendingGTimeout(UpdateContext(), Environment.TickCount64);
             if (decision.ReplayKeys is { Count: > 0 } replay)
             {
                 _replay.Enqueue(replay);

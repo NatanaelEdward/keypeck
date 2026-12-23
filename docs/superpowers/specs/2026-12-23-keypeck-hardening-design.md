@@ -88,7 +88,7 @@ Keep the UIA vtable layer as-is; add only `IUIAutomation2` timeout methods and a
 - Cache built conditions and keep `FindAllBuildCache` + `AutomationElementMode_None`; avoid capping only after a full descendant cache where avoidable (per-window subtree/caps).
 - Chromium/Electron/WebView2: if a window's tree is empty, retry once on the worker after a short delay / `ElementFromHandle`; never require browser flags.
 - UWP/ApplicationFrameHost: resolve real app PID/process name for skip/per-app rules and typing checks; test Settings, Calculator, Photos.
-- Occlusion: keep top-level check; exclude own windows as occluders; where cheap, reject points covered by a different child/window via `WindowFromPoint`/`UIA ElementFromPoint`; own-process Settings/Help must occlude background labels.
+- Occlusion: keep top-level check; count own-process windows (Settings/Help) as occluders but never as targets; where cheap, reject points covered by a different child/window via `WindowFromPoint`/`UIA ElementFromPoint`.
 - Foreground-only setting ("Only label the foreground window", default off to preserve today's behavior).
 - Unify docs: explicit skip semantics, "No accessible controls here — grid mode" status when timeout/zero targets falls back to grid.
 

@@ -86,6 +86,18 @@ public class SettingsTests : IDisposable
     }
 
     [Fact]
+    public void Load_DirectoryAtSettingsPath_ThrowsInsteadOfReturningDefaults()
+    {
+        var directoryPath = Path.Combine(_dir, "settings-dir");
+        Directory.CreateDirectory(directoryPath);
+        var exception = Record.Exception(() => new SettingsStore(directoryPath).Load());
+        Assert.NotNull(exception);
+        Assert.True(
+            exception is UnauthorizedAccessException or IOException,
+            "Expected UnauthorizedAccessException or IOException, got " + exception!.GetType().Name);
+    }
+
+    [Fact]
     public void Save_JsonOmitsComputedHasEnabledTrigger()
     {
         new SettingsStore(SettingsPath).Save(new AppSettings());

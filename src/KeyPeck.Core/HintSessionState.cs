@@ -12,48 +12,47 @@ public enum HintPhase
 public sealed class HintSessionState
 {
     private int _generation;
-    private volatile HintPhase _phase = HintPhase.Idle;
+    private int _phase = (int)HintPhase.Idle;
 
-    public HintPhase Phase => _phase;
+    public HintPhase Phase => (HintPhase)Volatile.Read(ref _phase);
 
     public int Generation => Volatile.Read(ref _generation);
 
-    public bool IsActive => _phase != HintPhase.Idle;
+    public bool IsActive => Phase != HintPhase.Idle;
 
     public int TryStart()
     {
-        if (_phase != HintPhase.Idle)
+        if (Interlocked.CompareExchange(ref _phase, (int)HintPhase.Scanning, (int)HintPhase.Idle) != (int)HintPhase.Idle)
         {
             return 0;
         }
 
-        var generation = Interlocked.Increment(ref _generation);
-        _phase = HintPhase.Scanning;
-        return generation;
+        return Interlocked.Increment(ref _generation);
     }
 
     public void SetPhase(int generation, HintPhase phase)
     {
-        if (generation != Volatile.Read(ref _generation))
+        if (generation <= 0 || generation != Volatile.Read(ref _generation))
         {
             return;
         }
 
-        _phase = phase;
+        Volatile.Write(ref _phase, (int)phase);
     }
 
     public bool IsCurrent(int generation, HintPhase phase) =>
-        generation == Volatile.Read(ref _generation) && _phase == phase;
+        generation > 0 && generation == Volatile.Read(ref _generation) && Phase == phase;
 
     public bool CanShowScanResult(int generation, long foregroundId, long expectedForegroundId) =>
-        generation == Volatile.Read(ref _generation)
-        && _phase == HintPhase.Scanning
+        generation > 0
+        && generation == Volatile.Read(ref _generation)
+        && Phase == HintPhase.Scanning
         && expectedForegroundId != 0
         && foregroundId == expectedForegroundId;
 
     public int Cancel()
     {
-        _phase = HintPhase.Idle;
+        Volatile.Write(ref _phase, (int)HintPhase.Idle);
         return Interlocked.Increment(ref _generation);
     }
 }

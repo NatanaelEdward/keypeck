@@ -118,14 +118,17 @@ internal sealed class HintController : IDisposable
 
     public void HandleHookKey(int vkCode, bool shift, bool alt)
     {
-        if (IsActive)
+        if (IsActive || (Volatile.Read(ref _startPending) != 0 && !_paused))
         {
-            if (DebugLog.Enabled)
+            _dispatcher.Post(() =>
             {
-                DebugLog.Write($"HandleHookKey vk=0x{vkCode:X2} phase={_session.Phase}");
-            }
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write($"HandleHookKey vk=0x{vkCode:X2} phase={_session.Phase}");
+                }
 
-            _dispatcher.Post(() => ProcessKey(vkCode, shift, alt));
+                ProcessKey(vkCode, shift, alt);
+            });
         }
     }
 
@@ -212,7 +215,11 @@ internal sealed class HintController : IDisposable
     {
         try
         {
-            var scanTask = _scanner.ScanAsync(foregroundHwnd, cts.Token);
+            long scanWindow = 0;
+            var scanTask = _scanner.ScanAsync(
+                foregroundHwnd,
+                cts.Token,
+                hwnd => Volatile.Write(ref scanWindow, hwnd.ToInt64()));
             var completed = await Task.WhenAny(scanTask, Task.Delay(ScanTimeoutMilliseconds, cts.Token)).ConfigureAwait(false);
             if (!_session.IsCurrent(generation, HintPhase.Scanning))
             {
@@ -231,7 +238,13 @@ internal sealed class HintController : IDisposable
                 cts.Cancel();
                 Observe(scanTask);
                 _scanner.Quarantine(foregroundHwnd);
-                DebugLog.Write("Scan timed out; quarantined foreground and falling back to grid");
+                var activeWindow = new IntPtr(Volatile.Read(ref scanWindow));
+                if (activeWindow != IntPtr.Zero && activeWindow != foregroundHwnd)
+                {
+                    _scanner.Quarantine(activeWindow);
+                }
+
+                DebugLog.Write($"Scan timed out; quarantined foreground and window 0x{activeWindow.ToInt64():X} and falling back to grid");
                 PostGridFallback(generation, foregroundHwnd);
                 return;
             }

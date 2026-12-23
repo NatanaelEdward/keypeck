@@ -22,11 +22,6 @@ public sealed class SettingsStore
     {
         try
         {
-            if (!File.Exists(Path))
-            {
-                return new AppSettings();
-            }
-
             var json = File.ReadAllText(Path);
             var settings = JsonSerializer.Deserialize(json, SettingsJsonContext.Default.AppSettings) ?? new AppSettings();
             settings.ExtraSkippedProcesses = AppSettings.NormalizeProcesses(settings.ExtraSkippedProcesses);
@@ -36,6 +31,10 @@ public sealed class SettingsStore
             }
 
             return settings;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new AppSettings();
         }
         catch (JsonException)
         {

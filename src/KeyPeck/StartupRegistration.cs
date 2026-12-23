@@ -22,6 +22,19 @@ internal static class StartupRegistration
         }
     }
 
+    public static bool HasValue()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, false);
+            return key?.GetValue(ValueName) != null;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static bool TrySetEnabled(bool enabled, out string? error)
     {
         error = null;

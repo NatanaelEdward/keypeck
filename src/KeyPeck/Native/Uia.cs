@@ -137,8 +137,12 @@ internal sealed unsafe class UiaClient : IDisposable
     {
         // IUIAutomation2 adds AutoSetFocus (58/59), ConnectionTimeout (60/61) and
         // TransactionTimeout (62/63) after IUIAutomation's methods (slots 3-57).
-        ((delegate* unmanaged[Stdcall]<IntPtr, uint, int>)(*(void***)_uia)[61])(_uia, (uint)connectionTimeoutMs);
-        ((delegate* unmanaged[Stdcall]<IntPtr, uint, int>)(*(void***)_uia)[63])(_uia, (uint)transactionTimeoutMs);
+        var connectionHr = ((delegate* unmanaged[Stdcall]<IntPtr, uint, int>)(*(void***)_uia)[61])(_uia, (uint)connectionTimeoutMs);
+        var transactionHr = ((delegate* unmanaged[Stdcall]<IntPtr, uint, int>)(*(void***)_uia)[63])(_uia, (uint)transactionTimeoutMs);
+        if (DebugLog.Enabled && (connectionHr < 0 || transactionHr < 0))
+        {
+            DebugLog.Write($"UIA: timeout configuration failed connectionHr=0x{connectionHr:X8} transactionHr=0x{transactionHr:X8}");
+        }
     }
 
     public void Dispose()

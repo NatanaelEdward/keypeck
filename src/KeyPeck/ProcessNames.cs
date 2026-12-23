@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using KeyPeck.Core;
+using KeyPeck.Native;
 
 namespace KeyPeck;
 
@@ -16,6 +17,13 @@ internal static class ProcessNames
         }
 
         var now = Environment.TickCount64;
+        var startTicks = TryGetStartTicks(pid);
+        if (Cache.TryGetValue(pid, out var entry)
+            && ProcessNameCachePolicy.IsHit(entry, startTicks, now))
+        {
+            return entry.Name;
+        }
+
         Process? process = null;
         try
         {
@@ -27,22 +35,15 @@ internal static class ProcessNames
 
         using (process)
         {
-            long? startTicks = null;
-            if (process != null)
+            if (process != null && !startTicks.HasValue)
             {
                 try
                 {
-                    startTicks = process.StartTime.Ticks;
+                    startTicks = process.StartTime.ToFileTimeUtc();
                 }
                 catch
                 {
                 }
-            }
-
-            if (Cache.TryGetValue(pid, out var entry)
-                && ProcessNameCachePolicy.IsHit(entry, startTicks, now))
-            {
-                return entry.Name;
             }
 
             var name = string.Empty;
@@ -64,6 +65,26 @@ internal static class ProcessNames
 
             Cache[pid] = new ProcessNameCacheEntry(name, startTicks, now);
             return name;
+        }
+    }
+
+    private static long? TryGetStartTicks(int pid)
+    {
+        var handle = NativeMethods.OpenProcess(NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)pid);
+        if (handle == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        try
+        {
+            return NativeMethods.GetProcessTimes(handle, out var creationTime, out _, out _, out _)
+                ? creationTime
+                : null;
+        }
+        finally
+        {
+            NativeMethods.CloseHandle(handle);
         }
     }
 }

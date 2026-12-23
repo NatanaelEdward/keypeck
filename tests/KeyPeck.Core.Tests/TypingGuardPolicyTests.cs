@@ -169,4 +169,40 @@ public class TypingGuardPolicyTests
     {
         Assert.True(TypingGuardPolicy.IsLegacyEditClass(className));
     }
+
+    [Fact]
+    public void IsSnapshotFresh_VersionCurrentOldSnapshot_IsAccepted()
+    {
+        Assert.True(TypingGuardPolicy.IsSnapshotFresh(
+            foregroundMatches: true,
+            versionMatches: true,
+            ageMs: 60_000));
+    }
+
+    [Fact]
+    public void IsSnapshotFresh_StaleVersionRecentSnapshot_IsAccepted()
+    {
+        Assert.True(TypingGuardPolicy.IsSnapshotFresh(true, false, 0));
+        Assert.True(TypingGuardPolicy.IsSnapshotFresh(true, false, 1500));
+    }
+
+    [Fact]
+    public void IsSnapshotFresh_StaleVersionOldSnapshot_IsRejected()
+    {
+        Assert.False(TypingGuardPolicy.IsSnapshotFresh(true, false, 1501));
+    }
+
+    [Fact]
+    public void IsSnapshotFresh_ForegroundMismatch_IsRejected()
+    {
+        Assert.False(TypingGuardPolicy.IsSnapshotFresh(false, true, 0));
+        Assert.False(TypingGuardPolicy.IsSnapshotFresh(false, false, 0));
+    }
+
+    [Fact]
+    public void IsSnapshotFresh_CustomMaxAge_UsesBoundary()
+    {
+        Assert.True(TypingGuardPolicy.IsSnapshotFresh(true, false, 200, maxAgeMs: 200));
+        Assert.False(TypingGuardPolicy.IsSnapshotFresh(true, false, 201, maxAgeMs: 200));
+    }
 }

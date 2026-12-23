@@ -31,13 +31,13 @@ public sealed record ShortcutDecision(
 
 public sealed class ShortcutContext
 {
-    public bool Paused { get; init; }
-    public OverlayMode OverlayMode { get; init; }
-    public long ForegroundId { get; init; }
-    public bool HintsEnabled { get; init; } = true;
-    public bool AltTriggerEnabled { get; init; } = true;
-    public Func<bool> TypingGuardPass { get; init; } = static () => true;
-    public Func<bool> UnconditionalPass { get; init; } = static () => true;
+    public bool Paused { get; set; }
+    public OverlayMode OverlayMode { get; set; }
+    public long ForegroundId { get; set; }
+    public bool HintsEnabled { get; set; } = true;
+    public bool AltTriggerEnabled { get; set; } = true;
+    public Func<bool> TypingGuardPass { get; set; } = static () => true;
+    public Func<bool> UnconditionalPass { get; set; } = static () => true;
 }
 
 public sealed class ShortcutStateMachine
@@ -47,6 +47,9 @@ public sealed class ShortcutStateMachine
 
     private static readonly ShortcutDecision PassDecision = new(HookDisposition.PassThrough);
     private static readonly ShortcutDecision SuppressDecision = new(HookDisposition.Suppress);
+    private static readonly int[] ReplayG = { VirtualKeys.G };
+    private static readonly int[] ReplayGi = { VirtualKeys.G, VirtualKeys.I };
+    private static readonly int[][] ReplayGWithKey = CreateReplayGWithKey();
 
     private readonly ModifierTracker _modifiers = new();
     private readonly bool[] _pressed = new bool[KeyCount];
@@ -139,7 +142,7 @@ public sealed class ShortcutStateMachine
                     {
                         return new ShortcutDecision(
                             HookDisposition.PassThrough,
-                            ReplayKeys: new[] { VirtualKeys.G });
+                            ReplayKeys: ReplayG);
                     }
                 }
                 else if (repeat)
@@ -154,14 +157,14 @@ public sealed class ShortcutStateMachine
                         MarkPassed(virtualKey);
                         return new ShortcutDecision(
                             HookDisposition.PassThrough,
-                            ReplayKeys: new[] { VirtualKeys.G });
+                            ReplayKeys: ReplayG);
                     }
 
                     MarkSuppressed(virtualKey);
                     StartPendingG(context);
                     return new ShortcutDecision(
                         HookDisposition.Suppress,
-                        ReplayKeys: new[] { VirtualKeys.G });
+                        ReplayKeys: ReplayG);
                 }
                 else
                 {
@@ -186,7 +189,7 @@ public sealed class ShortcutStateMachine
                     _latchedVk = virtualKey;
                     return new ShortcutDecision(
                         HookDisposition.Suppress,
-                        ReplayKeys: new[] { VirtualKeys.G, virtualKey });
+                        ReplayKeys: ReplayGi);
                 }
 
                 ClearPendingG();
@@ -197,6 +200,12 @@ public sealed class ShortcutStateMachine
                 && !context.Paused)
             {
                 // A held, already-suppressed key repeating is not a new command for pending g.
+            }
+            else if (!repeat
+                && IsGlobalCommandKey(virtualKey, shift, ctrl, alt, win, noModifiers, shiftOnly, altOnly, context))
+            {
+                // Explicit triggers and global shortcuts run normally instead of becoming "g<key>".
+                ClearPendingG();
             }
             else
             {
@@ -212,7 +221,7 @@ public sealed class ShortcutStateMachine
 
                     return new ShortcutDecision(
                         HookDisposition.Suppress,
-                        ReplayKeys: new[] { VirtualKeys.G, virtualKey });
+                        ReplayKeys: ReplayGWithKey[virtualKey]);
                 }
 
                 ClearPendingG();
@@ -397,7 +406,7 @@ public sealed class ShortcutStateMachine
 
         return new ShortcutDecision(
             HookDisposition.PassThrough,
-            ReplayKeys: new[] { VirtualKeys.G });
+            ReplayKeys: ReplayG);
     }
 
     public bool IsSuppressedKeyUp(int virtualKey) =>
@@ -475,6 +484,47 @@ public sealed class ShortcutStateMachine
         }
 
         return virtualKey == VirtualKeys.J ? ShortcutAction.ScrollDown : ShortcutAction.ScrollUp;
+    }
+
+    private static bool IsGlobalCommandKey(
+        int virtualKey,
+        bool shift,
+        bool ctrl,
+        bool alt,
+        bool win,
+        bool noModifiers,
+        bool shiftOnly,
+        bool altOnly,
+        ShortcutContext context)
+    {
+        if (TriggerPolicy.Classify(
+                virtualKey,
+                shift,
+                ctrl,
+                alt,
+                win,
+                repeat: false,
+                paused: context.Paused,
+                shiftFEnabled: context.HintsEnabled,
+                altSemicolonEnabled: context.AltTriggerEnabled) != TriggerAction.None)
+        {
+            return true;
+        }
+
+        return (noModifiers && virtualKey is (VirtualKeys.J or VirtualKeys.K))
+            || (shiftOnly && virtualKey is (VirtualKeys.H or VirtualKeys.L))
+            || (altOnly && virtualKey is (VirtualKeys.J or VirtualKeys.K));
+    }
+
+    private static int[][] CreateReplayGWithKey()
+    {
+        var replays = new int[KeyCount][];
+        for (var vk = 0; vk < KeyCount; vk++)
+        {
+            replays[vk] = new[] { VirtualKeys.G, vk };
+        }
+
+        return replays;
     }
 
     private static bool IsTracked(int virtualKey) => (uint)virtualKey < (uint)KeyCount;

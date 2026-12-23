@@ -92,4 +92,9 @@ public static class TypingGuardPolicy
         var name = className.Trim();
         return EditClasses.Contains(name) || name.Contains(".EDIT.", StringComparison.OrdinalIgnoreCase);
     }
+
+    // Event-driven snapshots keep the same version until a focus/foreground event,
+    // so a version-current snapshot stays valid past the fallback age window.
+    public static bool IsSnapshotFresh(bool foregroundMatches, bool versionMatches, long ageMs, long maxAgeMs = 1500) =>
+        foregroundMatches && (versionMatches || ageMs <= maxAgeMs);
 }

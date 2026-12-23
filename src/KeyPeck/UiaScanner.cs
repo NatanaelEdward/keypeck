@@ -55,7 +55,10 @@ internal sealed class UiaScanner
         }
     }
 
-    public Task<IReadOnlyList<HintTarget>?> ScanAsync(IntPtr foregroundHwnd, CancellationToken ct)
+    public Task<IReadOnlyList<HintTarget>?> ScanAsync(
+        IntPtr foregroundHwnd,
+        CancellationToken ct,
+        Action<IntPtr>? onWindow = null)
     {
         lock (_scanLock)
         {
@@ -73,7 +76,7 @@ internal sealed class UiaScanner
                 try
                 {
                     ct.ThrowIfCancellationRequested();
-                    return Scan(foregroundHwnd, ct);
+                    return Scan(foregroundHwnd, ct, onWindow);
                 }
                 finally
                 {
@@ -90,7 +93,10 @@ internal sealed class UiaScanner
             TaskScheduler.Default);
     }
 
-    private IReadOnlyList<HintTarget> Scan(IntPtr foregroundHwnd, CancellationToken ct)
+    private IReadOnlyList<HintTarget> Scan(
+        IntPtr foregroundHwnd,
+        CancellationToken ct,
+        Action<IntPtr>? onWindow)
     {
         var settings = _getSettings();
         _quarantine.Prune(Environment.TickCount64);
@@ -168,6 +174,7 @@ internal sealed class UiaScanner
                             break;
                         }
 
+                        onWindow?.Invoke(window.Handle);
                         var isExplorer = window.ClassName is "CabinetWClass" or "ExploreWClass";
                         if (isExplorer && explorerCache == IntPtr.Zero)
                         {
@@ -333,6 +340,7 @@ internal sealed class UiaScanner
             }
         }
 
+        onWindow?.Invoke(IntPtr.Zero);
         var remaining = MaxTargets - regularTargets.Count - taskbarTargets.Count;
         var desktopTargets = remaining > 0
             ? DesktopIconScanner.Scan(foregroundHwnd, settings, virtualScreen, remaining, ct)

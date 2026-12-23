@@ -969,4 +969,137 @@ public class ShortcutStateMachineTests
         Assert.Null(i.ReplayKeys);
         Assert.False(machine.HasPendingG);
     }
+
+    [Fact]
+    public void PendingG_ThenShiftF_ShowsHintsWithoutReplay()
+    {
+        var machine = new ShortcutStateMachine();
+        var blocked = Ctx(typingGuard: static () => false);
+        KeyDown(machine, VirtualKeys.G, blocked);
+        Assert.True(machine.HasPendingG);
+        Press(machine, VirtualKeys.LShift, blocked);
+
+        var decision = KeyDown(machine, VirtualKeys.F, blocked);
+
+        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
+        Assert.Equal(ShortcutAction.ShowHints, decision.Action);
+        Assert.Null(decision.ReplayKeys);
+        Assert.False(machine.HasPendingG);
+        Assert.Equal(HookDisposition.Suppress, KeyUp(machine, VirtualKeys.F, blocked).Disposition);
+    }
+
+    [Fact]
+    public void PendingG_ThenShiftF_WhenDisabled_FlushesOrdinaryReplay()
+    {
+        var machine = new ShortcutStateMachine();
+        var ctx = Ctx(hintsEnabled: false, typingGuard: static () => false);
+        KeyDown(machine, VirtualKeys.G, ctx);
+        Press(machine, VirtualKeys.LShift, ctx);
+
+        var decision = KeyDown(machine, VirtualKeys.F, ctx);
+
+        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
+        Assert.Equal(ShortcutAction.None, decision.Action);
+        Assert.Equal(new[] { VirtualKeys.G, VirtualKeys.F }, decision.ReplayKeys);
+        Assert.False(machine.HasPendingG);
+    }
+
+    [Fact]
+    public void PendingG_ThenAltSemicolon_ShowsHintsWithoutReplay()
+    {
+        var machine = new ShortcutStateMachine();
+        var start = Ctx(typingGuard: static () => false);
+        KeyDown(machine, VirtualKeys.G, start);
+        var altCtx = Ctx(typingGuard: ThrowBool, unconditional: ThrowBool);
+        Press(machine, VirtualKeys.LAlt, altCtx);
+
+        var decision = KeyDown(machine, VirtualKeys.SemicolonUs, altCtx);
+
+        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
+        Assert.Equal(ShortcutAction.ShowHints, decision.Action);
+        Assert.Null(decision.ReplayKeys);
+        Assert.False(machine.HasPendingG);
+        Assert.Equal(HookDisposition.Suppress, KeyUp(machine, VirtualKeys.SemicolonUs, altCtx).Disposition);
+    }
+
+    [Fact]
+    public void PendingG_ThenAltSemicolon_WhenDisabled_FlushesOrdinaryReplay()
+    {
+        var machine = new ShortcutStateMachine();
+        var ctx = Ctx(altEnabled: false, typingGuard: static () => false);
+        KeyDown(machine, VirtualKeys.G, ctx);
+        Press(machine, VirtualKeys.LAlt, ctx);
+
+        var decision = KeyDown(machine, VirtualKeys.SemicolonUs, ctx);
+
+        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
+        Assert.Equal(ShortcutAction.None, decision.Action);
+        Assert.Equal(new[] { VirtualKeys.G, VirtualKeys.SemicolonUs }, decision.ReplayKeys);
+        Assert.False(machine.HasPendingG);
+    }
+
+    [Fact]
+    public void PendingG_ThenJ_ScrollsWithoutReplay()
+    {
+        var machine = new ShortcutStateMachine();
+        var ctx = Ctx(typingGuard: static () => false);
+        KeyDown(machine, VirtualKeys.G, ctx);
+
+        var decision = KeyDown(machine, VirtualKeys.J, ctx);
+
+        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
+        Assert.Equal(ShortcutAction.ScrollDown, decision.Action);
+        Assert.Null(decision.ReplayKeys);
+        Assert.False(machine.HasPendingG);
+        Assert.Equal(HookDisposition.Suppress, KeyUp(machine, VirtualKeys.J, ctx).Disposition);
+    }
+
+    [Fact]
+    public void PendingG_ThenShiftH_GoesBackWithoutReplay()
+    {
+        var machine = new ShortcutStateMachine();
+        var ctx = Ctx(typingGuard: static () => false);
+        KeyDown(machine, VirtualKeys.G, ctx);
+        Press(machine, VirtualKeys.LShift, ctx);
+
+        var decision = KeyDown(machine, VirtualKeys.H, ctx);
+
+        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
+        Assert.Equal(ShortcutAction.GoBack, decision.Action);
+        Assert.Null(decision.ReplayKeys);
+        Assert.False(machine.HasPendingG);
+    }
+
+    [Fact]
+    public void PendingG_ThenAltJ_CenteredScrollWithoutReplay()
+    {
+        var machine = new ShortcutStateMachine();
+        var start = Ctx(typingGuard: static () => false);
+        KeyDown(machine, VirtualKeys.G, start);
+        var altCtx = Ctx(typingGuard: ThrowBool, unconditional: static () => false);
+        Press(machine, VirtualKeys.LAlt, altCtx);
+
+        var decision = KeyDown(machine, VirtualKeys.J, altCtx);
+
+        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
+        Assert.Equal(ShortcutAction.ScrollCenteredDown, decision.Action);
+        Assert.Null(decision.ReplayKeys);
+        Assert.False(machine.HasPendingG);
+    }
+
+    [Fact]
+    public void PendingG_ThenShiftA_FlushesOrdinaryReplay()
+    {
+        var machine = new ShortcutStateMachine();
+        var ctx = Ctx(typingGuard: static () => false);
+        KeyDown(machine, VirtualKeys.G, ctx);
+        Press(machine, VirtualKeys.LShift, ctx);
+
+        var decision = KeyDown(machine, VkA, ctx);
+
+        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
+        Assert.Equal(ShortcutAction.None, decision.Action);
+        Assert.Equal(new[] { VirtualKeys.G, VkA }, decision.ReplayKeys);
+        Assert.False(machine.HasPendingG);
+    }
 }
