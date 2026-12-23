@@ -9,6 +9,7 @@ internal sealed class App : IDisposable
     public const uint WmShowSettings = NativeMethods.WM_APP + 3;
     private const string HiddenClassName = "KeyPeckHidden";
     private const long ContextBlockedNoticeThrottleMs = 2000;
+    private const long StatusNoticeThrottleMs = 2000;
     private static readonly NativeMethods.WndProc WindowProcDelegate = HiddenWndProc;
     private static App? _instance;
     private static bool _classRegistered;
@@ -31,6 +32,8 @@ internal sealed class App : IDisposable
     private bool _sessionNotificationRegistered;
     private ContextReason _lastBlockedNoticeReason;
     private long _lastBlockedNoticeTicks;
+    private string? _lastStatusNotice;
+    private long _lastStatusNoticeTicks;
 
     public int Run(bool openSettings = false)
     {
@@ -70,6 +73,7 @@ internal sealed class App : IDisposable
             DebugLog.Write($"Settings load failed; running with Safe defaults read-only: {ex.GetType().Name}: {ex.Message}");
         }
 
+        DebugLog.SetEnabled(_settings.DebugLog);
         _fallbackKeymap = CreateFallbackKeymap(_settings);
         _typingGuard = new TypingGuard(() => _settings);
         var scanner = new UiaScanner(() => _settings);
@@ -77,6 +81,7 @@ internal sealed class App : IDisposable
         _overlays = new OverlayManager();
         _mouseHook = new MouseHook();
         _controller = new HintController(_dispatcher, _hwnd, scanner, executor, _overlays, _mouseHook, () => _settings);
+        _controller.StatusNotice += msg => _dispatcher.Post(() => ShowStatusNotice(msg));
 
         _hook = new KeyboardHook
         {
@@ -395,6 +400,7 @@ internal sealed class App : IDisposable
     private void ApplySettings(AppSettings settings)
     {
         _settings = settings;
+        DebugLog.SetEnabled(settings.DebugLog);
         _fallbackKeymap = CreateFallbackKeymap(settings);
         _hook?.SetFallbackKeymap(_fallbackKeymap);
         _typingGuard?.Refresh();
@@ -430,6 +436,25 @@ internal sealed class App : IDisposable
         _lastBlockedNoticeReason = reason;
         _lastBlockedNoticeTicks = now;
         _tray?.ShowWarning("KeyPeck", message);
+    }
+
+    private void ShowStatusNotice(string message)
+    {
+        if (_shuttingDown || string.IsNullOrEmpty(message))
+        {
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        if (message == _lastStatusNotice
+            && now - _lastStatusNoticeTicks < StatusNoticeThrottleMs)
+        {
+            return;
+        }
+
+        _lastStatusNotice = message;
+        _lastStatusNoticeTicks = now;
+        _tray?.ShowInfo("KeyPeck", message);
     }
 
     private bool SaveSettings(AppSettings settings)

@@ -9,7 +9,8 @@ internal static class DebugLog
     private const int Capacity = 4096;
     private const int BatchSize = 64;
 
-    public static readonly bool Enabled = Environment.GetEnvironmentVariable("KEYPECK_DEBUG") == "1";
+    private static readonly bool EnvEnabled = Environment.GetEnvironmentVariable("KEYPECK_DEBUG") == "1";
+    private static volatile bool _enabled = EnvEnabled;
     private static readonly string LogPath = Path.Combine(Path.GetTempPath(), "KeyPeck-debug.log");
     private static readonly object Gate = new();
     private static readonly BoundedLogQueue Queue = new(Capacity);
@@ -18,6 +19,17 @@ internal static class DebugLog
     private static bool _writing;
     private static bool _waiting;
     private static bool _stopped;
+
+    public static bool Enabled
+    {
+        get => _enabled;
+        private set => _enabled = value;
+    }
+
+    public static void SetEnabled(bool settingsEnabled)
+    {
+        Enabled = EnvEnabled || settingsEnabled;
+    }
 
     public static void Write(string message)
     {
@@ -55,11 +67,6 @@ internal static class DebugLog
 
     public static void Flush(int timeoutMs)
     {
-        if (!Enabled)
-        {
-            return;
-        }
-
         var deadline = Environment.TickCount64 + Math.Max(0, timeoutMs);
         lock (Gate)
         {
@@ -78,11 +85,6 @@ internal static class DebugLog
 
     public static void Shutdown()
     {
-        if (!Enabled)
-        {
-            return;
-        }
-
         Flush(2000);
         Thread? writer;
         lock (Gate)

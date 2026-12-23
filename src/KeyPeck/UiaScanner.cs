@@ -342,7 +342,9 @@ internal sealed class UiaScanner
 
         onWindow?.Invoke(IntPtr.Zero);
         var remaining = MaxTargets - regularTargets.Count - taskbarTargets.Count;
-        var desktopTargets = remaining > 0
+        var scanDesktopIcons = !settings.OnlyForeground
+            || TargetPolicy.IsDesktopShellClass(NativeMethods.GetClassName(foregroundHwnd));
+        var desktopTargets = remaining > 0 && scanDesktopIcons
             ? DesktopIconScanner.Scan(foregroundHwnd, settings, virtualScreen, remaining, ct)
             : new List<HintTarget>();
         var desktopIsForeground = desktopTargets.Count > 0 && desktopTargets[0].IsForeground;
@@ -437,6 +439,11 @@ internal sealed class UiaScanner
 
                 var bounds = new PixelRect(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top);
                 if (bounds.Width < 8 || bounds.Height < 8 || !bounds.Intersects(virtualScreen))
+                {
+                    return true;
+                }
+
+                if (!TargetPolicy.IsInForegroundOnlyScope(hwnd == foregroundHwnd, settings.OnlyForeground))
                 {
                     return true;
                 }
