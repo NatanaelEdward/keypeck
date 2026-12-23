@@ -1,7 +1,7 @@
 # KeyPeck hardening, conflict-proofing, and trust — design
 
 Date: 2026-12-23
-Status: Phase 0 implemented on branch `keypeck-phase0`; Phase 1A (settings/profiles, layout-aware keys, context policy/detection, state-machine/overlay integration, tray Skip this app) implemented on branch `keypeck-phase1a`; Phase 1B-1 (grid subgrid/HUD/monitor cycling, high contrast/badge scale, OnlyForeground, DebugLog setting, grid fallback notice) implemented on branch `keypeck-phase1b` (Debug/JIT verified; NativeAOT publish/live verification and measurements pending CI/Windows build tools); Phase 1B-2, Phase 2, and Phase 3 pending.
+Status: Phase 0 implemented on branch `keypeck-phase0`; Phase 1A (settings/profiles, layout-aware keys, context policy/detection, state-machine/overlay integration, tray Skip this app) implemented on branch `keypeck-phase1a`; Phase 1B-1 (grid subgrid/HUD/monitor cycling, high contrast/badge scale, OnlyForeground, DebugLog setting, grid fallback notice) implemented on branch `keypeck-phase1b`; Phase 1B-2 (Settings window with profiles, toggles, options, per-app picker, Reset defaults, version/Releases, DPI/scroll/accessibility; 3-way settings save merge; tray tooltip/paused icon/pause notice; first-run balloon/click-to-Settings; About/Help copy) implemented on branch `keypeck-phase1b2` (Debug/JIT verified; NativeAOT publish/live verification and measurements pending CI/Windows build tools); Phase 2 and Phase 3 pending.
 Scope: option B from the research report — Phase 0 correctness + Phase 1 conflict-proofing/coverage + Phase 2 UX/trust/distribution, with the Core state-machine extraction needed to test it.
 
 ## Intent and why
