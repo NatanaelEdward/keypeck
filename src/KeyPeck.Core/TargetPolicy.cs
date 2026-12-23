@@ -12,6 +12,16 @@ public static class TargetPolicy
     public static bool IsTaskbarWindowClass(string? windowClass) =>
         windowClass is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
 
+    public static bool IsDesktopShellClass(string? className)
+    {
+        var trimmed = className?.Trim();
+        return string.Equals(trimmed, "Progman", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "WorkerW", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool IsInForegroundOnlyScope(bool isForeground, bool onlyForeground) =>
+        !onlyForeground || isForeground;
+
     // Foreground first, regular windows next, taskbars last.
     public static int WindowSortPriority(bool isForeground, string? windowClass) =>
         isForeground ? 0 : IsTaskbarWindowClass(windowClass) ? 2 : 1;
