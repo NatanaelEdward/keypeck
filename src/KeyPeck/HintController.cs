@@ -8,6 +8,7 @@ internal sealed class HintController : IDisposable
     private const int ScanTimeoutMilliseconds = 2500;
     private const int ActionDelayMilliseconds = 40;
     private const uint ForegroundTimerId = 1;
+    private const string FallbackNoticeMessage = "No accessible controls — grid mode";
 
     private readonly UiDispatcher _dispatcher;
     private readonly IntPtr _timerWindow;
@@ -29,8 +30,14 @@ internal sealed class HintController : IDisposable
     private HintMatcher? _matcher;
     private IReadOnlyList<GridCell> _gridCells = Array.Empty<GridCell>();
     private HintMatcher? _gridMatcher;
+    private IReadOnlyList<GridCell> _subgridCells = Array.Empty<GridCell>();
+    private HintMatcher? _subgridMatcher;
+    private GridCell _selectedCell;
+    private NudgeHud? _nudgeHud;
+    private int _nudgeMonitorNumber = 1;
     private int _nudgeX;
     private int _nudgeY;
+    private bool _fallbackNoticeRaised;
 
     public HintController(
         UiDispatcher dispatcher,
@@ -66,6 +73,10 @@ internal sealed class HintController : IDisposable
     };
 
     public Action? ForegroundChanged { get; set; }
+
+    public event Action<string>? StatusNotice;
+
+    private AppSettings _settings => _getSettings();
 
     public void RequestHintMode()
     {
@@ -200,6 +211,7 @@ internal sealed class HintController : IDisposable
                 return;
             }
 
+            _fallbackNoticeRaised = false;
             var activeMonitor = _overlays.GetMonitorForWindow(foregroundHwnd);
             _foregroundHwnd = foregroundHwnd;
             _activeMonitor = activeMonitor;
@@ -305,8 +317,27 @@ internal sealed class HintController : IDisposable
                 return;
             }
 
+            RaiseFallbackNotice();
             EnterGrid(generation);
         });
+    }
+
+    private void RaiseFallbackNotice()
+    {
+        if (_fallbackNoticeRaised)
+        {
+            return;
+        }
+
+        _fallbackNoticeRaised = true;
+        DebugLog.Write("Automatic grid fallback");
+        try
+        {
+            StatusNotice?.Invoke(FallbackNoticeMessage);
+        }
+        catch
+        {
+        }
     }
 
     private void OnScanCompleted(int generation, IntPtr foregroundHwnd, IReadOnlyList<HintTarget> targets)
@@ -326,6 +357,7 @@ internal sealed class HintController : IDisposable
         DebugLog.Write($"Scan complete targets={targets.Count}");
         if (targets.Count == 0)
         {
+            RaiseFallbackNotice();
             EnterGrid(generation);
             return;
         }
@@ -345,7 +377,7 @@ internal sealed class HintController : IDisposable
 
         try
         {
-            if (!_overlays.ShowHints(_targets, _labels, _matcher.Prefix))
+            if (!_overlays.ShowHints(_targets, _labels, _matcher.Prefix, badgeScale: _settings.BadgeScale))
             {
                 DebugLog.Write("ShowHints returned false");
                 Cancel();
@@ -372,6 +404,7 @@ internal sealed class HintController : IDisposable
 
         _gridCells = GridLayout.Create(_activeMonitor.Bounds);
         _gridMatcher = new HintMatcher(_gridCells.Select(cell => cell.Label).ToList());
+        ClearNudgeState();
         _session.SetPhase(generation, HintPhase.Grid);
         if (DebugLog.Enabled)
         {
@@ -380,7 +413,7 @@ internal sealed class HintController : IDisposable
 
         try
         {
-            if (!_overlays.ShowGrid(_activeMonitor, _gridCells, _gridMatcher.Prefix))
+            if (!_overlays.ShowGrid(_activeMonitor, _gridCells, _gridMatcher.Prefix, badgeScale: _settings.BadgeScale))
             {
                 DebugLog.Write("ShowGrid returned false");
                 Cancel();
@@ -432,7 +465,7 @@ internal sealed class HintController : IDisposable
                 break;
 
             case HintPhase.Grid:
-                ProcessGridKey(vk);
+                ProcessGridKey(vk, alt);
                 break;
 
             case HintPhase.Nudge:
@@ -506,7 +539,7 @@ internal sealed class HintController : IDisposable
         var visible = new HashSet<int>(_matcher.VisibleIndices);
         try
         {
-            if (!_overlays.ShowHints(_targets, _labels, _matcher.Prefix, visible))
+            if (!_overlays.ShowHints(_targets, _labels, _matcher.Prefix, visible, _settings.BadgeScale))
             {
                 DebugLog.Write("ShowHints returned false");
                 Cancel();
@@ -523,7 +556,7 @@ internal sealed class HintController : IDisposable
         }
     }
 
-    private void ProcessGridKey(int vk)
+    private void ProcessGridKey(int vk, bool alt)
     {
         if (_gridMatcher == null || _activeMonitor == null)
         {
@@ -547,6 +580,12 @@ internal sealed class HintController : IDisposable
 
         if (!_sessionKeymap.TryGetLabelCharacter(vk, out var label))
         {
+            return;
+        }
+
+        if (label == 'm' && !alt)
+        {
+            CycleMonitorToGrid();
             return;
         }
 
@@ -576,7 +615,7 @@ internal sealed class HintController : IDisposable
         var visible = new HashSet<int>(_gridMatcher.VisibleIndices);
         try
         {
-            if (!_overlays.ShowGrid(_activeMonitor, _gridCells, _gridMatcher.Prefix, visible))
+            if (!_overlays.ShowGrid(_activeMonitor, _gridCells, _gridMatcher.Prefix, visible, _settings.BadgeScale))
             {
                 DebugLog.Write("ShowGrid returned false");
                 Cancel();
@@ -595,18 +634,67 @@ internal sealed class HintController : IDisposable
 
     private void StartNudge(int cellIndex)
     {
-        if (cellIndex < 0 || cellIndex >= _gridCells.Count)
+        if (cellIndex < 0 || cellIndex >= _gridCells.Count || _activeMonitor == null)
         {
             Cancel();
             return;
         }
 
         var cell = _gridCells[cellIndex];
-        _nudgeX = cell.Bounds.X + cell.Bounds.Width / 2;
-        _nudgeY = cell.Bounds.Y + cell.Bounds.Height / 2;
+        _selectedCell = cell;
+        _nudgeMonitorNumber = GetMonitorNumber(_activeMonitor);
+        (_nudgeX, _nudgeY) = GridLayout.CenterOf(cell.Bounds);
         NativeMethods.SetCursorPos(_nudgeX, _nudgeY);
-        _overlays.HideAll();
+        if (_settings.SubgridInNudge)
+        {
+            _subgridCells = GridLayout.CreateSubgrid(cell.Bounds);
+            _subgridMatcher = new HintMatcher(_subgridCells.Select(subgridCell => subgridCell.Label).ToList());
+        }
+        else
+        {
+            _subgridCells = Array.Empty<GridCell>();
+            _subgridMatcher = null;
+        }
+
         _session.SetPhase(_session.Generation, HintPhase.Nudge);
+        RenderNudge();
+    }
+
+    private void RenderNudge()
+    {
+        if (_activeMonitor == null)
+        {
+            Cancel();
+            return;
+        }
+
+        var hud = NudgeHudLayout.Create(
+            _activeMonitor.Bounds,
+            _selectedCell.Bounds,
+            _nudgeX,
+            _nudgeY,
+            _selectedCell.Label,
+            _nudgeMonitorNumber);
+        _nudgeHud = hud;
+        var prefix = _subgridMatcher?.Prefix ?? string.Empty;
+        var visible = _subgridMatcher != null ? new HashSet<int>(_subgridMatcher.VisibleIndices) : null;
+        try
+        {
+            if (!_overlays.ShowNudge(_activeMonitor, _selectedCell.Bounds, _subgridCells, prefix, visible, hud, _settings.BadgeScale))
+            {
+                DebugLog.Write("ShowNudge returned false");
+                Cancel();
+            }
+        }
+        catch (Exception ex)
+        {
+            if (DebugLog.Enabled)
+            {
+                DebugLog.Write("ShowNudge failed: " + ex.GetType().Name);
+            }
+
+            Cancel();
+        }
     }
 
     private void ProcessNudgeKey(int vk, bool shift, bool alt)
@@ -619,27 +707,7 @@ internal sealed class HintController : IDisposable
 
         if (vk == NativeMethods.VK_BACK)
         {
-            var generation = _session.Generation;
-            _gridMatcher = new HintMatcher(_gridCells.Select(cell => cell.Label).ToList());
-            _session.SetPhase(generation, HintPhase.Grid);
-            try
-            {
-                if (!_overlays.ShowGrid(_activeMonitor, _gridCells, _gridMatcher.Prefix))
-                {
-                    DebugLog.Write("ShowGrid returned false");
-                    Cancel();
-                }
-            }
-            catch (Exception ex)
-            {
-                if (DebugLog.Enabled)
-                {
-                    DebugLog.Write("ShowGrid failed: " + ex.GetType().Name);
-                }
-
-                Cancel();
-            }
-
+            EnterGrid(_session.Generation);
             return;
         }
 
@@ -661,13 +729,83 @@ internal sealed class HintController : IDisposable
             return;
         }
 
-        if (!_sessionKeymap.MatchesNudgeKey(vk, ModifiersFromShiftAlt(shift, alt), out var direction))
+        if (_sessionKeymap.TryGetLabelCharacter(vk, out var ch) && ch == 'm' && !alt)
+        {
+            CycleMonitorToGrid();
+            return;
+        }
+
+        if (_sessionKeymap.MatchesNudgeKey(vk, ModifiersFromShiftAlt(shift, alt), out var direction))
+        {
+            (_nudgeX, _nudgeY) = PointerNudge.Move(_nudgeX, _nudgeY, direction, shift, alt, _activeMonitor.Bounds);
+            NativeMethods.SetCursorPos(_nudgeX, _nudgeY);
+            RenderNudge();
+            return;
+        }
+
+        if (_subgridMatcher != null && _sessionKeymap.TryGetLabelCharacter(vk, out ch))
+        {
+            switch (_subgridMatcher.Type(char.ToUpperInvariant(ch)))
+            {
+                case HintKeyResult.Updated:
+                    RenderNudge();
+                    return;
+                case HintKeyResult.Completed:
+                    var completed = _subgridMatcher.CompletedIndex ?? -1;
+                    if (completed >= 0 && completed < _subgridCells.Count)
+                    {
+                        (_nudgeX, _nudgeY) = GridLayout.CenterOf(_subgridCells[completed].Bounds);
+                        NativeMethods.SetCursorPos(_nudgeX, _nudgeY);
+                    }
+
+                    _subgridMatcher = new HintMatcher(_subgridCells.Select(subgridCell => subgridCell.Label).ToList());
+                    RenderNudge();
+                    return;
+                default:
+                    return;
+            }
+        }
+    }
+
+    private void CycleMonitorToGrid()
+    {
+        if (_activeMonitor == null)
+        {
+            Cancel();
+            return;
+        }
+
+        var next = _overlays.NextMonitor(_activeMonitor.Handle);
+        if (next == null)
         {
             return;
         }
 
-        (_nudgeX, _nudgeY) = PointerNudge.Move(_nudgeX, _nudgeY, direction, shift, alt, _activeMonitor.Bounds);
-        NativeMethods.SetCursorPos(_nudgeX, _nudgeY);
+        _activeMonitor = next;
+        EnterGrid(_session.Generation);
+    }
+
+    private int GetMonitorNumber(MonitorInfo monitor)
+    {
+        var ordered = _overlays.GetOrderedMonitors();
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            if (ordered[i].Handle == monitor.Handle)
+            {
+                return i + 1;
+            }
+        }
+
+        return 1;
+    }
+
+    private void ClearNudgeState()
+    {
+        _subgridCells = Array.Empty<GridCell>();
+        _subgridMatcher = null;
+        _selectedCell = default;
+        _nudgeHud = null;
+        _nudgeMonitorNumber = 1;
     }
 
     private void CompleteHint(int index, bool rightClick, bool singleClick)
@@ -725,6 +863,8 @@ internal sealed class HintController : IDisposable
         _matcher = null;
         _gridMatcher = null;
         _gridCells = Array.Empty<GridCell>();
+        _fallbackNoticeRaised = false;
+        ClearNudgeState();
     }
 
     private static void Observe(Task task)

@@ -75,7 +75,8 @@ internal sealed class LayeredOverlay : IDisposable
         IReadOnlyList<GridCell>? cells,
         bool dim,
         double scaleX,
-        double scaleY)
+        double scaleY,
+        NudgeHud? hud = null)
     {
         if (!IsValid
             || _hwnd == IntPtr.Zero
@@ -99,26 +100,47 @@ internal sealed class LayeredOverlay : IDisposable
                 graphics.FillRectangle(DimBrush, 0, 0, windowBounds.Width, windowBounds.Height);
             }
 
+            PixelRect? cellBounds = null;
             if (cells is { Count: > 0 })
             {
-                DrawGridLines(graphics, cells, windowBounds, scaleX);
+                cellBounds = GetCellBounds(cells);
+                DrawGridLines(graphics, cells, cellBounds.Value, windowBounds, scaleX);
             }
 
-            if (badges.Count > 0)
+            if (badges.Count > 0 || hud != null)
             {
                 EnsureFonts(scaleX, scaleY);
-                foreach (var badge in badges)
+            }
+
+            foreach (var badge in badges)
+            {
+                DrawBadge(
+                    graphics,
+                    badge,
+                    windowBounds,
+                    badge.IsGrid ? _gridFont! : _hintFont!,
+                    _borderPen!,
+                    BadgeFormat,
+                    scaleX,
+                    scaleY);
+            }
+
+            if (hud is { } nudgeHud)
+            {
+                if (cellBounds is { } selectedCellBounds)
                 {
-                    DrawBadge(
-                        graphics,
-                        badge,
-                        windowBounds,
-                        badge.IsGrid ? _gridFont! : _hintFont!,
-                        _borderPen!,
-                        BadgeFormat,
-                        scaleX,
-                        scaleY);
+                    DrawCrosshair(graphics, nudgeHud, selectedCellBounds, windowBounds, scaleX);
                 }
+
+                DrawBadge(
+                    graphics,
+                    new OverlayBadge(nudgeHud.Text, 0, nudgeHud.BadgeRect, IsGrid: true),
+                    windowBounds,
+                    _gridFont!,
+                    _borderPen!,
+                    BadgeFormat,
+                    scaleX,
+                    scaleY);
             }
 
             graphics.Flush(FlushIntention.Sync);
@@ -356,7 +378,29 @@ internal sealed class LayeredOverlay : IDisposable
         return true;
     }
 
-    private static void DrawGridLines(Graphics graphics, IReadOnlyList<GridCell> cells, PixelRect windowBounds, double scaleX)
+    private static PixelRect GetCellBounds(IReadOnlyList<GridCell> cells)
+    {
+        var left = int.MaxValue;
+        var top = int.MaxValue;
+        var right = int.MinValue;
+        var bottom = int.MinValue;
+        foreach (var cell in cells)
+        {
+            left = Math.Min(left, cell.Bounds.X);
+            top = Math.Min(top, cell.Bounds.Y);
+            right = Math.Max(right, cell.Bounds.Right);
+            bottom = Math.Max(bottom, cell.Bounds.Bottom);
+        }
+
+        return new PixelRect(left, top, right - left, bottom - top);
+    }
+
+    private static void DrawGridLines(
+        Graphics graphics,
+        IReadOnlyList<GridCell> cells,
+        PixelRect extent,
+        PixelRect windowBounds,
+        double scaleX)
     {
         var xs = new SortedSet<int>();
         var ys = new SortedSet<int>();
@@ -368,18 +412,50 @@ internal sealed class LayeredOverlay : IDisposable
             ys.Add(cell.Bounds.Bottom);
         }
 
+        var left = extent.X - windowBounds.X;
+        var top = extent.Y - windowBounds.Y;
+        var right = extent.Right - windowBounds.X;
+        var bottom = extent.Bottom - windowBounds.Y;
+        var state = graphics.Save();
+        graphics.SetClip(new RectangleF(left, top, extent.Width, extent.Height));
         using var pen = new Pen(Color.FromArgb(0x80, 255, 255, 255), Math.Max(1f, (float)scaleX));
         foreach (var x in xs)
         {
             var localX = x - windowBounds.X;
-            graphics.DrawLine(pen, localX, 0, localX, windowBounds.Height);
+            graphics.DrawLine(pen, localX, top, localX, bottom);
         }
 
         foreach (var y in ys)
         {
             var localY = y - windowBounds.Y;
-            graphics.DrawLine(pen, 0, localY, windowBounds.Width, localY);
+            graphics.DrawLine(pen, left, localY, right, localY);
         }
+
+        graphics.Restore(state);
+    }
+
+    private static void DrawCrosshair(
+        Graphics graphics,
+        NudgeHud hud,
+        PixelRect cellBounds,
+        PixelRect windowBounds,
+        double scaleX)
+    {
+        if (cellBounds.Width <= 0 || cellBounds.Height <= 0)
+        {
+            return;
+        }
+
+        var left = cellBounds.X - windowBounds.X;
+        var top = cellBounds.Y - windowBounds.Y;
+        var pointerX = hud.PointerX - windowBounds.X;
+        var pointerY = hud.PointerY - windowBounds.Y;
+        var state = graphics.Save();
+        graphics.SetClip(new RectangleF(left, top, cellBounds.Width, cellBounds.Height));
+        using var pen = new Pen(BadgeBorderColor, Math.Max(1f, (float)scaleX));
+        graphics.DrawLine(pen, pointerX, top, pointerX, top + cellBounds.Height);
+        graphics.DrawLine(pen, left, pointerY, left + cellBounds.Width, pointerY);
+        graphics.Restore(state);
     }
 
     private static void DrawBadge(
