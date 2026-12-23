@@ -1,7 +1,7 @@
 # KeyPeck hardening, conflict-proofing, and trust — design
 
 Date: 2026-12-23
-Status: Phase 0 implemented on branch `keypeck-phase0` (NativeAOT publish/live verification and measurements pending CI/Windows build tools); Phases 1–3 pending separate plans.
+Status: Phase 0 implemented on branch `keypeck-phase0`; Phase 1A (settings/profiles, layout-aware keys, context policy/detection, state-machine/overlay integration, tray Skip this app) implemented on branch `keypeck-phase1a` (Debug/JIT verified; NativeAOT publish/live verification and measurements pending CI/Windows build tools); Phase 1B, Phase 2, and Phase 3 pending.
 Scope: option B from the research report — Phase 0 correctness + Phase 1 conflict-proofing/coverage + Phase 2 UX/trust/distribution, with the Core state-machine extraction needed to test it.
 
 ## Intent and why

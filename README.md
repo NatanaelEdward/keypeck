@@ -2,7 +2,7 @@
 
 Press a key, type a short label, and click whatever is on your Windows screen.
 
-KeyPeck puts Vimium-style hints on the whole desktop. Hit `Shift+F`, and labels appear on buttons, links, text fields, tabs, taskbar icons, and desktop shortcuts. Type the label and KeyPeck clicks it. If Windows accessibility can't see something, switch to a grid and click it anyway.
+KeyPeck puts Vimium-style hints on the whole desktop. Hit `Shift+F`, and labels appear on buttons, links, text fields, tabs, taskbar icons, and desktop shortcuts. Type the label and KeyPeck clicks it. If Windows accessibility can't see something, switch to a grid and click it anyway. New installs start in the **Safe** profile: hints, grid, nudge, and pause work while the global Vim keys pass through until you switch to **Full** (existing settings files keep Full).
 
 It's a small Win32 tray app. No WPF, no WinForms, no browser extension, and no background polling.
 
@@ -20,50 +20,59 @@ To start it with Windows, tick **Start KeyPeck with Windows** in Settings, or pu
 
 ## How to use
 
-### Global shortcuts
+### Profiles and global shortcuts
 
-These work when you're not typing in a text field, KeyPeck isn't paused, and the app isn't on the skip list. Browsers are skipped by default, so Vimium handles these inside Chrome and Edge; skipped apps' windows are also left out of hint scans. If you're in a text field and want to scroll, use `Alt+J` / `Alt+K`, which scrolls at the center of the foreground window.
+New installs start in the **Safe** profile. Safe turns on the hint triggers (`Shift+F`, `Alt+;`), hint labels and clicks, grid/nudge (via `;` while hints are open or when a scan falls back), and `Ctrl+Alt+F12` pause. The global Vim keys below (`j`/`k`, `Alt+J`/`Alt+K`, `g` then `i`, `H`/`L`) are off and pass through to the app.
 
-`g` waits up to 600 ms for `i`. If an ordinary key follows, KeyPeck replays the `g` and that key in order. An enabled trigger (`Shift+F`, `Alt+;`) or a global shortcut (`j`/`k`, `H`/`L`, `Alt+J`/`Alt+K`) runs normally and drops the pending `g` instead of replaying it. Switching apps or the typing guard changing before the timeout drops the pending `g`; pausing clears it immediately.
+If you already have a `settings.json` from an older build without a `Profile` field, it loads as **Full**, so the old shortcuts keep working. Full (and a per-app `Full` mode) enables the global actions below, each with a per-action toggle in `settings.json`. The Settings window doesn't expose the profile or these toggles yet (Phase 1B); edit `settings.json` and restart KeyPeck to change them.
+
+In the **Full** profile, these work when you're not typing in a text field, KeyPeck isn't paused, the app isn't skipped or auto-paused, and the matching action is enabled. Browsers are skipped by default, so Vimium handles these inside Chrome and Edge; skipped apps' windows are also left out of hint scans. If you're in a text field and want to scroll, use `Alt+J` / `Alt+K`, which scrolls at the center of the foreground window. See [Contexts and pass-through](#contexts-and-pass-through) for when keys are passed through instead.
+
+When focus input is enabled (Full or per-app Full, with `EnableFocusInput` on), `g` waits up to 600 ms for `i`. If an ordinary key follows, KeyPeck replays the `g` and that key in order. An enabled trigger (`Shift+F`, `Alt+;`, or a custom trigger), an enabled global shortcut (`j`/`k`, `H`/`L`, `Alt+J`/`Alt+K`), or the pause hotkey runs normally and drops the pending `g` instead of replaying it. Switching apps or the typing guard changing before the timeout drops the pending `g`; pausing clears it immediately.
 
 When a text field has focus, keys type normally (`Shift+F` types `F`). Press `Esc` to leave the field; the app still receives `Esc` first, then KeyPeck moves focus out of the field so shortcuts work again. `gi` focuses the first text input, including modern Notepad's editor. `gi` waits for modifiers to be released like other clicks and rechecks the foreground window before clicking.
 
 | Keys | Action |
 |---|---|
-| `j` / `k` | Scroll down / up in the foreground window. |
-| `Alt+J` / `Alt+K` | Scroll down / up even while typing in a text field, at the window center. |
-| `g` then `i` | Focus the first text input in the foreground window. |
-| `H` / `L` | Go back / forward (`Alt+Left` / `Alt+Right`). |
+| `j` / `k` | **Full** (or per-app Full) and Scroll keys on: scroll down / up in the foreground window. In Safe they pass through. |
+| `Alt+J` / `Alt+K` | **Full** (or per-app Full) and Centered scroll on: scroll down / up even while typing in a text field, at the window center. In Safe they pass through. |
+| `g` then `i` | **Full** (or per-app Full) and Focus input on: focus the first text input in the foreground window. In Safe it passes through as plain keys. |
+| `H` / `L` | **Full** (or per-app Full) and Navigation keys on: go back / forward (`Alt+Left` / `Alt+Right`). In Safe they pass through. |
+| `Ctrl+Alt+F12` | Pause or resume hints. Works in every profile and context unless Windows blocks the key. |
 
 ### Hints
 
 | Keys | Action |
 |---|---|
-| `Shift+F` | Show hints when you're not typing in a text field. In a text field it types a capital `F` as usual. |
-| `Alt+;` | Show hints without the typing check, unless paused or a session is already open. Skipped apps' windows are left out of the scan. |
-| Type a label | Click or activate that item. Labels use the Vimium home-row letters `sadfjklewcmpgh`. |
+| `Shift+F` | Show hints when you're not typing in a text field. In a text field it types a capital `F` as usual. Guarded trigger: blocked with a notice in a skipped app, passed through with a notice while auto-paused. |
+| `Alt+;` | Show hints without the typing check. Works unless KeyPeck is paused, a session is already open, the app is skipped (blocked with a notice), or the app is auto-paused (passed through with a notice). |
+| Type a label | Click or activate that item. Labels use the Vimium home-row letters `sadfjklewcmpgh`, resolved from the active keyboard layout. |
 | Hold `Shift` + type a label | Right-click that item. |
 | Hold `Alt` + type a label | Single-click that item. In File Explorer this selects the file or folder instead of opening it. |
 | `Backspace` | Delete the last typed character. Cancels if nothing is typed. |
 | `Esc` | Cancel hints. When no hints are open and a text field has focus, leave the text field. |
-| `;` | Switch to grid mode. |
+| `;` | Switch to grid mode using the active layout's semicolon key (for example `Shift` plus the semicolon key on German QWERTZ). |
 | Mouse click or scroll wheel | Cancels hints. The click or scroll still reaches the app underneath. |
 | `Ctrl`/`Win` shortcuts, `Alt+Tab`, or switching to another app | Cancels hints and passes the shortcut to the app (an app switch proceeds). |
 
+Skipped apps are not scanned, and every trigger there is blocked with a brief notice. The built-in `Alt+;` trigger is unguarded, so it still works in terminals, remote desktop/VM windows, IME or Sticky/Filter Keys contexts, and per-app `HintsOnly`; `Shift+F` stays typing-guarded. A custom trigger can set `"Guarded": true` in `settings.json` to use the same typing check.
+
 Hints and grid cells use the same fixed-length labels: 1 character for up to 14 targets or cells, 2 characters for up to 196, and 3 above that. Grid mode has at most 196 cells, so its labels are never longer than two characters. A letter that matches nothing cancels hints or grid.
+
+Labels and trigger keys follow the foreground app's active keyboard layout. Non-Latin layouts (for example Russian) fall back to US physical key positions for triggers, the grid key, labels, and label modifier chords, so hints and grid stay usable. `AltGr` is distinct from `Alt`; a chord needing AltGr is not matched. Non-US layouts are covered by Core tests with fake layouts; real non-US/CJK live checks are still pending.
 
 Desktop shortcuts work too. A normal label opens the shortcut with a double-click. `Shift` + label opens its right-click menu. Files and folders in File Explorer open with a double-click when you type their label, the same way desktop shortcuts do.
 
 ### Grid mode
 
-Press `;` while hints are up, or let KeyPeck open the grid for you when a scan finds nothing or takes longer than 2.5 seconds.
+Press the grid key (`;`, using the active layout's semicolon key; on German QWERTZ `Shift` is required) while hints are up, or let KeyPeck open the grid for you when a scan finds nothing or takes longer than 2.5 seconds.
 
 ![KeyPeck grid mode](docs/screenshots/grid.png)
 
 | Keys | Action |
 |---|---|
-| Type a cell label | Move the pointer to that cell and enter nudge mode. |
-| Arrow keys or `h/j/k/l` | Nudge the pointer 10 px. Hold `Shift` for 50 px, or `Alt` for 1 px. |
+| Type a cell label | Move the pointer to that cell and enter nudge mode. Cell labels and label keys follow the active layout (US physical fallback on non-Latin layouts). |
+| Arrow keys or `h/j/k/l` | Nudge the pointer 10 px. Hold `Shift` for 50 px, or `Alt` for 1 px. `h/j/k/l` follow the active layout's labels. |
 | `Enter` or `Space` | Left-click at the pointer. |
 | `R` or `Shift+Enter` / `Shift+Space` | Right-click at the pointer. |
 | `Backspace` | In nudge mode, go back to the grid. In grid mode, delete a typed character; cancels if empty. |
@@ -71,15 +80,75 @@ Press `;` while hints are up, or let KeyPeck open the grid for you when a scan f
 
 ### Pause, tray, and settings
 
-`Ctrl+Alt+F12` pauses and resumes hints. It works even while hints or the grid are open. Pausing cancels an open session and clears a pending `g`.
+`Ctrl+Alt+F12` pauses and resumes hints. It works even while hints or the grid are open, and in every profile and context (including skipped or auto-paused apps) unless Windows blocks the key. Pausing cancels an open session and clears a pending `g`. While paused, all other keys pass through.
 
-Right-click the tray icon for **Pause/Resume**, **Skip web browsers**, **Settings…**, **How to use**, and **Quit**. Double-click the tray icon to open Settings. Settings supports `Tab` / `Shift+Tab`, `Enter` to save, and `Esc` to cancel.
+Right-click the tray icon for **Pause/Resume**, **Skip web browsers**, **Skip this app**, **Settings…**, **How to use**, and **Quit**. Double-click the tray icon to open Settings. Settings supports `Tab` / `Shift+Tab`, `Enter` to save, and `Esc` to cancel.
+
+**Skip this app** marks the app that was in the foreground before the tray menu opened as `Skip` in `PerAppModes` (UWP apps are resolved to their hosted app process) and shows a brief confirmation balloon. In a skipped app every trigger, including `Alt+;`, is blocked with a brief notice, and its windows are left out of scans. Pause does not change this. The current Settings window can't undo a per-app skip or edit per-app modes; remove it from `PerAppModes` in `settings.json` and restart (Phase 1B adds the picker).
 
 ![KeyPeck Settings](docs/screenshots/settings.png)
 
-Chrome, Edge, Firefox, Brave, Opera, and Vivaldi are skipped by default, so Vimium can keep handling web pages. Turn off **Skip web browsers** in Settings if you'd rather have KeyPeck label browser controls. You can also add other apps to the skip list there.
+Chrome, Edge, Firefox, Brave, Opera, Vivaldi, Chromium, Arc, Zen, Floorp, LibreWolf, Waterfox, and Thorium are skipped by default, so Vimium can keep handling web pages. Turn off **Skip web browsers** in Settings if you'd rather have KeyPeck label browser controls (the toggle covers all of these). You can also add other apps to the skip list there.
 
-Settings are stored in `%LOCALAPPDATA%\KeyPeck\settings.json`. If the file is corrupt, KeyPeck copies it to `settings.json.corrupt` and starts with defaults. If the file can't be read because it is locked or access is denied, KeyPeck warns, runs read-only with defaults, and won't overwrite the file until you fix it and restart.
+Settings are stored in `%LOCALAPPDATA%\KeyPeck\settings.json`. New installs with no settings file start in **Safe**. An existing file without a `Profile` field loads as **Full**. If the file is corrupt, KeyPeck copies it to `settings.json.corrupt` and starts with Full defaults. If the file can't be read because it is locked or access is denied, KeyPeck warns, runs read-only with Safe defaults, and won't overwrite the file until you fix it and restart. Saving from Settings preserves fields the window doesn't show.
+
+The Settings window still edits only the two built-in triggers, Skip web browsers, extra skipped apps, and Start with Windows. Profiles, per-action toggles, custom triggers, per-app modes, screen-reader auto-pause, and the Phase 1B fields below are edited in `settings.json` for now; close KeyPeck first so an external edit isn't overwritten by a save, then restart.
+
+### Contexts and pass-through
+
+KeyPeck checks the foreground app and input context on its typing-guard worker and applies this order, highest first:
+
+1. **Global pause** (`Ctrl+Alt+F12`): all other keys pass through; pause still works.
+2. **Per-app `Skip`**: every trigger, including explicit `Alt+;` and custom triggers, is blocked with a brief notice and the app's windows are left out of scans. This comes from **Skip this app**, a `Skip` entry in `PerAppModes`, `ExtraSkippedProcesses`, or the default browser list (`SkipBrowsers`). An explicit per-app mode overrides the browser and extra skip lists.
+3. **Hard auto-pause**: the foreground window is elevated above KeyPeck's integrity level (if KeyPeck itself runs elevated, only higher-integrity windows auto-pause), the window rectangle covers its whole monitor (fullscreen cover), or a detected screen reader is running (`AutoPauseForScreenReader`, on by default). Keys pass through with a brief notice; explicit triggers don't fire; pause still works. Per-app modes do not override this.
+4. **Per-app mode**: `PerAppModes` can set a process to `Full` (allow everything, overriding soft pass-through and the Safe profile for that app; per-action toggles still apply), `HintsOnly` (triggers and pause work; global keys pass through), or `Skip`.
+5. **Soft pass-through**: terminals and consoles, remote desktop/VM apps, an active IME layout, or Sticky/Filter Keys on. Global Vim keys pass through; explicit triggers (`Alt+;` and unguarded custom triggers) still work; other keys pass through.
+6. **Profile**: `Safe` passes the global Vim keys through; `Full` enables them (subject to the per-action toggles).
+
+Notices for skip/auto-pause repeat at most once per reason every 2 seconds. Detected terminal/remote/screen-reader apps come from short fixed process and window-class lists; screen-reader detection rescans running process names at most every 5 seconds; IME detection is layout-file based and conservative. The fullscreen-cover test is a rectangle check, so a maximized normal window on a taskbar-less or auto-hide-taskbar monitor (including some secondary monitors) can be treated as fullscreen and auto-pause. Set `AutoPauseForScreenReader` to `false` in `settings.json` if screen-reader auto-pause is unwanted.
+
+### settings.json
+
+`settings.json` is pretty-printed JSON. Enum values are strings (`"Safe"`, `"Full"`, `"HintsOnly"`, `"Skip"`). Unknown or missing fields keep defaults, strings and collections are normalized on load and save, and the computed `HasEnabledTrigger` is never written.
+
+| Field | Meaning |
+|---|---|
+| `Profile` | `"Safe"` (default for a missing file/new install) or `"Full"` (default for an existing file without the field). |
+| `UseShiftF`, `UseAltSemicolon` | Enable the built-in `Shift+F` (guarded) and `Alt+;` (unguarded) triggers. If no trigger (built-in or custom) is enabled, `Shift+F` is re-enabled on load/save. |
+| `SkipBrowsers` | Skip the default browser list (all names listed above). |
+| `ExtraSkippedProcesses` | Process names (with or without `.exe`) treated as `Skip` unless an explicit `PerAppModes` entry exists. |
+| `EnableScrollKeys`, `EnableCenterScrollKeys`, `EnableNavigationKeys`, `EnableFocusInput` | Per-action toggles for `j`/`k`, `Alt+J`/`Alt+K`, `H`/`L`, and `g` then `i` (all default `true`). They only matter when Full (or per-app Full) allows the action; pause is always on. |
+| `CustomTriggers` | Array of `{ "Chord": "...", "Guarded": false }`. Chords are modifiers `Ctrl`, `Alt`, `Shift`, `Win` plus one character or a named key (`F1`–`F24`, `Space`, `Tab`, `Enter`, `Esc`/`Escape`, `Backspace`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `Delete`). Duplicate chords are normalized case-insensitively; built-ins win over a duplicate custom chord; the first duplicate custom wins. Custom triggers default to unguarded; `"Guarded": true` applies the typing guard. Malformed chords are ignored when the keymap is built, but any non-empty chord still counts for trigger validation, so keep a working trigger enabled while testing a custom chord. |
+| `PerAppModes` | Map of process name (case-insensitive, trailing `.exe` ignored) to `"Full"`, `"HintsOnly"`, or `"Skip"`. |
+| `AutoPauseForScreenReader` | Default `true`. Set `false` to skip screen-reader auto-pause (other rules still apply). |
+| `SubgridInNudge`, `BadgeScale`, `OnlyForeground`, `DebugLog` | Parsed, normalized (`BadgeScale` clamped to 0.8–2.0), and preserved, but their behavior/UI is Phase 1B; `DebugLog` does not replace the `KEYPECK_DEBUG=1` environment variable yet. |
+
+```json
+{
+  "Profile": "Safe",
+  "UseShiftF": true,
+  "UseAltSemicolon": true,
+  "SkipBrowsers": true,
+  "ExtraSkippedProcesses": [],
+  "EnableScrollKeys": true,
+  "EnableCenterScrollKeys": true,
+  "EnableNavigationKeys": true,
+  "EnableFocusInput": true,
+  "CustomTriggers": [
+    { "Chord": "Ctrl+Shift+Space", "Guarded": false }
+  ],
+  "PerAppModes": {
+    "windowsterminal": "Full",
+    "mspaint": "HintsOnly",
+    "somegame": "Skip"
+  },
+  "SubgridInNudge": true,
+  "BadgeScale": 1.0,
+  "AutoPauseForScreenReader": true,
+  "OnlyForeground": false,
+  "DebugLog": false
+}
+```
 
 ## How light it is
 
@@ -106,18 +175,19 @@ Accessibility goes through raw COM `IUIAutomation` with cached properties only, 
 ## Limits
 
 - **Accessibility varies by app.** Standard Win32, WPF, WinUI, UWP apps hosted in `ApplicationFrameHost`, Chrome/Edge 138+, and many Electron apps expose controls. Canvas-heavy apps, games, and custom-drawn UIs may expose little or nothing; grid mode still works there.
-- **Elevated windows are out of reach.** Apps running as administrator, UAC prompts, the lock screen, and the secure desktop can't be reached from a normal-integrity process. KeyPeck passes shortcuts through when the foreground window is elevated above its own integrity level.
-- **Exclusive fullscreen games block the overlay.** Borderless windowed mode works better.
-- **The `Shift+F` typing guard is a best guess.** It passes through for standard text fields, editable documents such as modern Notepad's editor, legacy edit controls, UWP apps (KeyPeck resolves the hosted app process behind `ApplicationFrameHost`), and when an IME layout is active or the foreground app is elevated above KeyPeck. Spreadsheet cells, terminals, and custom editors can still trip it, and CJK IME pass-through has not been live-tested. Add the app to the skip list, use `Alt+;`, or pause KeyPeck.
-- **Hidden controls aren't labeled.** KeyPeck skips windows fully covered by another visible window (including KeyPeck's own windows, which occlude but are never labeled) and keeps a target only if its center or a quarter point still resolves to that window. Visible controls in background windows are labeled, and clicking one brings that window forward.
+- **Elevated windows are out of reach.** Apps running as administrator, UAC prompts, the lock screen, and the secure desktop can't be reached from a normal-integrity process. KeyPeck auto-pauses (passing keys through with a notice) when the foreground window is elevated above its own integrity level; if KeyPeck itself is run elevated, only higher-integrity windows auto-pause.
+- **Exclusive fullscreen games block the overlay.** Borderless windowed mode works better. KeyPeck also auto-pauses when a window rectangle covers its whole monitor (fullscreen cover) and passes keys through with a notice; a maximized normal window on a taskbar-less or auto-hide monitor, such as some secondary monitors, can be misclassified as fullscreen by that rectangle check.
+- **The typing guard and context detection are best guesses.** `Shift+F` and guarded triggers pass through for standard text fields, editable documents such as modern Notepad's editor, legacy edit controls, UWP apps (KeyPeck resolves the hosted app process behind `ApplicationFrameHost`), an active IME layout, or a foreground app elevated above KeyPeck. Spreadsheet cells, terminals, and custom editors can still trip it, and CJK IMEs and non-US layouts have not been live-tested (`Alt+;` is unguarded; terminals, RDP/VM, active IME, and Sticky/Filter Keys contexts pass global keys through automatically and explicit `Alt+;` still works). Context detection uses short fixed process/window-class lists, a layout-file IME check, a 5-second screen-reader process check, and a fullscreen rectangle check; see **Contexts and pass-through** for its limits and `PerAppModes`/`AutoPauseForScreenReader` escapes.
+- **Hidden controls aren't labeled.** KeyPeck skips background windows fully covered by another visible window (KeyPeck's own windows count as occluders but are never labeled) and keeps a target only if its center or a quarter point still resolves to that top-level window. The foreground window is always scanned even if covered. Visible controls in background windows are labeled, and clicking one brings that window forward.
+- **New settings need JSON for now.** The Settings window still edits only triggers, browser/extra skip lists, and Start with Windows. Profiles, per-action toggles, custom triggers, per-app modes, screen-reader auto-pause, and the tray's Skip this app are wired; `SubgridInNudge`, `BadgeScale`, `OnlyForeground`, and the `DebugLog` setting are stored but not wired to behavior until Phase 1B. Skip this app has no undo in the UI yet.
 - **The build is unsigned.** Running it locally is fine. Downloaded copies may trigger SmartScreen, and antivirus tools sometimes flag global keyboard hooks.
 - **Mixed-DPI multi-monitor setups are untested.** The overlay is per-monitor and DPI-aware, but it has only been tested on one 1920×1080 display at 125%.
-- **Some combinations are still unverified.** The current .NET 10 work was smoke-tested on that single display with a controlled WinForms window and UWP Settings/Calculator on Debug/JIT builds and measured on a Release JIT build; the .NET 10 NativeAOT build, a real CJK IME layout, mixed-DPI multi-monitor setups, and real third-party hung accessibility providers still need a Windows CI or real-machine pass.
-- **No network, no telemetry.** Debug logging is off by default and does no file I/O on the keyboard hook. Set `KEYPECK_DEBUG=1` for a queued debug log at `%TEMP%\KeyPeck-debug.log` (bounded queue, drops oldest lines under load, flushed on exit; it records overlay key codes, process names, and action traces).
+- **Some combinations are still unverified.** Local Phase 1A checks used Debug/JIT builds, controlled child windows, synthetic hook input, and fake layouts in Core tests; real non-US/CJK layouts (German, AZERTY, Russian), real IME/Sticky/Filter/screen-reader/elevated states, real fullscreen games, and the .NET 10 NativeAOT publish still need a Windows CI or real-machine pass. The memory table predates the .NET 10 move; .NET 10 NativeAOT measurements are pending.
+- **No network, no telemetry.** Debug logging is off by default and does no file I/O on the keyboard hook. Set `KEYPECK_DEBUG=1` for a queued debug log at `%TEMP%\KeyPeck-debug.log` (bounded queue, drops oldest lines under load, flushed on exit; it records overlay key codes, process names, and action traces). The `DebugLog` JSON setting is not wired yet (Phase 1B).
 
 ## Development
 
-Requires the .NET 10 SDK (`net10.0-windows`).
+Requires the .NET 10 SDK (`net10.0-windows`). The Core suite has 721 xUnit tests.
 
 ```powershell
 dotnet test KeyPeck.sln --nologo
@@ -129,9 +199,9 @@ Publishing uses NativeAOT, which needs the Visual Studio C++ build tools with th
 
 Projects:
 
-- `src/KeyPeck.Core` — label matching, grid layout, badge placement, settings and startup policies, shortcut/overlay/session state machines, typing-guard and target policies, input focus picking, UIA quarantine, process cache policy, and replay/log queues.
-- `src/KeyPeck` — Win32 tray app: hooks, typing guard, raw COM UIA scanner, action executor, layered overlay, controller, tray, settings window.
-- `tests/KeyPeck.Core.Tests` — xUnit tests for Core.
+- `src/KeyPeck.Core` — label matching, grid layout, badge placement, profiles/settings migration and storage, key chords/layout resolver/keymap, context policy/detectors, shortcut/overlay/session state machines, typing-guard/focus-blur/target policies, input focus picking, UIA quarantine, process cache policy, and replay/log queues.
+- `src/KeyPeck` — Win32 tray app: hooks, typing guard with context detection, Windows keyboard-layout adapter, raw COM UIA scanner, action executor, layered overlay, controller, tray with Skip this app, settings window.
+- `tests/KeyPeck.Core.Tests` — xUnit tests for Core (721 tests).
 
 Design notes live in [docs/design.md](docs/design.md).
 
