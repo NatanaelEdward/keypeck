@@ -24,7 +24,7 @@ To start it with Windows, tick **Start KeyPeck with Windows** in Settings, or pu
 
 New installs start in the **Safe** profile. Safe turns on the hint triggers (`Shift+F`, `Alt+;`), hint labels and clicks, grid/nudge (via `;` while hints are open or when a scan falls back), and `Ctrl+Alt+F12` pause. The global Vim keys below (`j`/`k`, `Alt+J`/`Alt+K`, `g` then `i`, `H`/`L`) are off and pass through to the app.
 
-If you already have a `settings.json` from an older build without a `Profile` field, it loads as **Full**, so the old shortcuts keep working. Full (and a per-app `Full` mode) enables the global actions below, each with a per-action toggle in `settings.json`. The Settings window doesn't expose the profile or these toggles yet (Phase 1B); edit `settings.json` and restart KeyPeck to change them.
+If you already have a `settings.json` from an older build without a `Profile` field, it loads as **Full**, so the old shortcuts keep working. Full (and a per-app `Full` mode) enables the global actions below, each with a per-action toggle in `settings.json`. The Settings window doesn't expose the profile or these toggles yet (Phase 1B-2); edit `settings.json` and restart KeyPeck to change them.
 
 In the **Full** profile, these work when you're not typing in a text field, KeyPeck isn't paused, the app isn't skipped or auto-paused, and the matching action is enabled. Browsers are skipped by default, so Vimium handles these inside Chrome and Edge; skipped apps' windows are also left out of hint scans. If you're in a text field and want to scroll, use `Alt+J` / `Alt+K`, which scrolls at the center of the foreground window. See [Contexts and pass-through](#contexts-and-pass-through) for when keys are passed through instead.
 
@@ -65,18 +65,24 @@ Desktop shortcuts work too. A normal label opens the shortcut with a double-clic
 
 ### Grid mode
 
-Press the grid key (`;`, using the active layout's semicolon key; on German QWERTZ `Shift` is required) while hints are up, or let KeyPeck open the grid for you when a scan finds nothing or takes longer than 2.5 seconds.
+Press the grid key (`;`, using the active layout's semicolon key; on German QWERTZ `Shift` is required) while hints are up, or let KeyPeck open the grid for you when a scan finds nothing, is busy, or takes longer than 2.5 seconds. When KeyPeck opens the grid automatically it shows a brief "No accessible controls — grid mode" notice (the same message is shown at most once every 2 seconds); pressing `;` yourself does not show the notice.
 
 ![KeyPeck grid mode](docs/screenshots/grid.png)
 
 | Keys | Action |
 |---|---|
 | Type a cell label | Move the pointer to that cell and enter nudge mode. Cell labels and label keys follow the active layout (US physical fallback on non-Latin layouts). |
+| Type a sub-label | In nudge mode, a 3×3 subgrid appears inside the selected cell with labels `sadfewcpg` (row-major). Typing one snaps the pointer to that sub-cell's center and stays in nudge mode. |
 | Arrow keys or `h/j/k/l` | Nudge the pointer 10 px. Hold `Shift` for 50 px, or `Alt` for 1 px. `h/j/k/l` follow the active layout's labels. |
+| `n` | Cycle to the next monitor. In grid mode this re-renders the grid on the next monitor; in nudge mode it switches to grid mode on the next monitor. `m` also works as a nudge-mode alias; in grid mode `m` is an ordinary label character. |
 | `Enter` or `Space` | Left-click at the pointer. |
 | `R` or `Shift+Enter` / `Shift+Space` | Right-click at the pointer. |
-| `Backspace` | In nudge mode, go back to the grid. In grid mode, delete a typed character; cancels if empty. |
+| `Backspace` | In nudge mode, go back to the grid (leaving the subgrid). In grid mode, delete a typed character; cancels if empty. |
 | `Esc` | Cancel. |
+
+Nudge mode shows a small HUD reading `M{monitor} {cell} {x},{y}` (for example `M1 ss 56,49`) with a crosshair over the selected cell. The subgrid labels `sadfewcpg` avoid the nudge direction letters `h/j/k/l`, right-click `R`, monitor cycle `n`/`m`, and `Backspace`, so typing them never collides with movement or clicks. One subgrid level is shown, not recursive levels. With `SubgridInNudge` set to `false`, nudge mode keeps the HUD but shows no subgrid or crosshair.
+
+When Windows high contrast is on, overlays switch from the yellow theme to the system highlight/highlight-text/window-text colors, so badges stay readable. The `BadgeScale` setting (0.8–2.0, default 1.0) scales badge geometry, fonts, borders, grid lines, crosshair, and the HUD together with the monitor's DPI. With `OnlyForeground` set to `true`, hint scans label only the foreground window; the taskbar is scanned only when it is the foreground window, and desktop icons only when the desktop shell is in the foreground.
 
 ### Pause, tray, and settings
 
@@ -84,7 +90,7 @@ Press the grid key (`;`, using the active layout's semicolon key; on German QWER
 
 Right-click the tray icon for **Pause/Resume**, **Skip web browsers**, **Skip this app**, **Settings…**, **How to use**, and **Quit**. Double-click the tray icon to open Settings. Settings supports `Tab` / `Shift+Tab`, `Enter` to save, and `Esc` to cancel.
 
-**Skip this app** marks the app that was in the foreground before the tray menu opened as `Skip` in `PerAppModes` (UWP apps are resolved to their hosted app process) and shows a brief confirmation balloon. In a skipped app every trigger, including `Alt+;`, is blocked with a brief notice, and its windows are left out of scans. Pause does not change this. The current Settings window can't undo a per-app skip or edit per-app modes; remove it from `PerAppModes` in `settings.json` and restart (Phase 1B adds the picker).
+**Skip this app** marks the app that was in the foreground before the tray menu opened as `Skip` in `PerAppModes` (UWP apps are resolved to their hosted app process) and shows a brief confirmation balloon. In a skipped app every trigger, including `Alt+;`, is blocked with a brief notice, and its windows are left out of scans. Pause does not change this. The current Settings window can't undo a per-app skip or edit per-app modes; remove it from `PerAppModes` in `settings.json` and restart (Phase 1B-2 adds the picker).
 
 ![KeyPeck Settings](docs/screenshots/settings.png)
 
@@ -92,7 +98,7 @@ Chrome, Edge, Firefox, Brave, Opera, Vivaldi, Chromium, Arc, Zen, Floorp, LibreW
 
 Settings are stored in `%LOCALAPPDATA%\KeyPeck\settings.json`. New installs with no settings file start in **Safe**. An existing file without a `Profile` field loads as **Full**. If the file is corrupt, KeyPeck copies it to `settings.json.corrupt` and starts with Full defaults. If the file can't be read because it is locked or access is denied, KeyPeck warns, runs read-only with Safe defaults, and won't overwrite the file until you fix it and restart. Saving from Settings preserves fields the window doesn't show by merging only its own fields onto the latest settings, so a tray **Skip this app** or browser-skip change made while Settings is open is not lost.
 
-The Settings window still edits only the two built-in triggers, Skip web browsers, extra skipped apps, and Start with Windows. Profiles, per-action toggles, custom triggers, per-app modes, screen-reader auto-pause, and the Phase 1B fields below are edited in `settings.json` for now; close KeyPeck first so an external edit isn't overwritten by a save, then restart.
+The Settings window still edits only the two built-in triggers, Skip web browsers, extra skipped apps, and Start with Windows. Profiles, per-action toggles, custom triggers, per-app modes, screen-reader auto-pause, and the Phase 1B-1 fields below are edited in `settings.json` for now; close KeyPeck first so an external edit isn't overwritten by a save, then restart. The Settings UI for these fields is Phase 1B-2.
 
 ### Contexts and pass-through
 
@@ -121,7 +127,10 @@ Notices for skip/auto-pause suppress only consecutive repeats of the same reason
 | `CustomTriggers` | Array of `{ "Chord": "...", "Guarded": false }`. Chords are modifiers `Ctrl`, `Alt`, `Shift`, `Win` plus one character or a named key (`F1`–`F24`, `Space`, `Tab`, `Enter`, `Esc`/`Escape`, `Backspace`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `Delete`). Duplicate chords are normalized case-insensitively; built-ins win over a duplicate custom chord; the first duplicate custom wins. Custom triggers default to unguarded; `"Guarded": true` applies the typing guard. Malformed chords are ignored when the keymap is built and do not count for trigger validation, so if both built-ins are disabled with only malformed custom chords, `Shift+F` is re-enabled on load/save. |
 | `PerAppModes` | Map of process name (case-insensitive, trailing `.exe` ignored) to `"Full"`, `"HintsOnly"`, or `"Skip"`. |
 | `AutoPauseForScreenReader` | Default `true`. Set `false` to skip screen-reader auto-pause (other rules still apply). |
-| `SubgridInNudge`, `BadgeScale`, `OnlyForeground`, `DebugLog` | Parsed, normalized (`BadgeScale` clamped to 0.8–2.0), and preserved, but their behavior/UI is Phase 1B; `DebugLog` does not replace the `KEYPECK_DEBUG=1` environment variable yet. |
+| `SubgridInNudge` | Default `true`. Show the 3×3 subgrid (`sadfewcpg`) in nudge mode so typing a sub-label snaps the pointer to that sub-cell's center; `false` keeps flat nudge with the HUD only. |
+| `BadgeScale` | Overlay badge scale, clamped to 0.8–2.0 (default 1.0). Scales badge geometry, fonts, borders, grid lines, crosshair, and HUD with DPI. |
+| `OnlyForeground` | Default `false`. When `true`, label only the foreground window (plus desktop icons when the desktop shell is foreground, or the taskbar when the taskbar is foreground). |
+| `DebugLog` | Default `false`. Enables the same queued debug log as `KEYPECK_DEBUG=1`; the environment variable still forces logging on. |
 
 ```json
 {
@@ -179,15 +188,16 @@ Accessibility goes through raw COM `IUIAutomation` with cached properties only, 
 - **Exclusive fullscreen games block the overlay.** Borderless windowed mode works better. KeyPeck also auto-pauses when a window rectangle covers its whole monitor (fullscreen cover) and passes keys through with a notice; a maximized normal window on a taskbar-less or auto-hide monitor, such as some secondary monitors, can be misclassified as fullscreen by that rectangle check.
 - **The typing guard and context detection are best guesses.** `Shift+F` and guarded triggers pass through for standard text fields, editable documents such as modern Notepad's editor, legacy edit controls, UWP apps (KeyPeck resolves the hosted app process behind `ApplicationFrameHost`), an active IME layout, or a foreground app elevated above KeyPeck. Spreadsheet cells, terminals, and custom editors can still trip it, and CJK IMEs and non-US layouts have not been live-tested (`Alt+;` is unguarded; terminals, RDP/VM, active IME, and Sticky/Filter Keys contexts pass global keys through automatically and explicit `Alt+;` still works). Context detection uses short fixed process/window-class lists, a layout-file IME check, a 5-second screen-reader process check, and a fullscreen rectangle check; the snapshot refreshes on focus/foreground changes, foreground-window move/size/minimize events, `WM_SETTINGCHANGE`, and settings saves, and the shortcut path rechecks the live foreground/hosted keyboard layouts. Screen-reader start/stop waits for the next refresh after its 5-second cache. See **Contexts and pass-through** for limits and `PerAppModes`/`AutoPauseForScreenReader` escapes.
 - **Hidden controls aren't labeled.** KeyPeck skips background windows fully covered by another visible window (KeyPeck's own windows count as occluders but are never labeled) and keeps a target only if its center or a quarter point still resolves to that top-level window. The foreground window is always scanned even if covered. Visible controls in background windows are labeled, and clicking one brings that window forward.
-- **New settings need JSON for now.** The Settings window still edits only triggers, browser/extra skip lists, and Start with Windows. Profiles, per-action toggles, custom triggers, per-app modes, screen-reader auto-pause, and the tray's Skip this app are wired; `SubgridInNudge`, `BadgeScale`, `OnlyForeground`, and the `DebugLog` setting are stored but not wired to behavior until Phase 1B. Skip this app has no undo in the UI yet.
+- **New settings need JSON for now.** The Settings window still edits only triggers, browser/extra skip lists, and Start with Windows. Profiles, per-action toggles, custom triggers, per-app modes, screen-reader auto-pause, grid subgrid/HUD, high contrast, badge scale, foreground-only scanning, the debug-log setting, and the tray's Skip this app are wired; the Settings UI for them is Phase 1B-2. Skip this app has no undo in the UI yet.
 - **The build is unsigned.** Running it locally is fine. Downloaded copies may trigger SmartScreen, and antivirus tools sometimes flag global keyboard hooks.
-- **Mixed-DPI multi-monitor setups are untested.** The overlay is per-monitor and DPI-aware, but it has only been tested on one 1920×1080 display at 125%.
-- **Some combinations are still unverified.** Local Phase 1A checks used Debug/JIT builds, controlled child windows, synthetic hook input, and fake layouts in Core tests; real non-US/CJK layouts (German, AZERTY, Russian), real IME/Filter Keys/screen-reader/elevated states, real fullscreen games, and the .NET 10 NativeAOT publish still need a Windows CI or real-machine pass. Sticky Keys detection and a controlled fullscreen-cover window were live-triggered in the final fix wave and restored. The memory table predates the .NET 10 move; .NET 10 NativeAOT measurements are pending.
-- **No network, no telemetry.** Debug logging is off by default and does no file I/O on the keyboard hook. Set `KEYPECK_DEBUG=1` for a queued debug log at `%TEMP%\KeyPeck-debug.log` (bounded queue, drops oldest lines under load, flushed on exit; it records overlay key codes, process names, and action traces). The `DebugLog` JSON setting is not wired yet (Phase 1B).
+- **Multi-monitor is only partly live-tested.** Monitor cycling (`n` in grid/nudge, `m` in nudge) was live-checked on a single display only (same-monitor re-render and switch to grid); cycling order across real monitors and HUD monitor numbers above `M1` still need a multi-monitor pass. Mixed-DPI multi-monitor setups are untested; the overlay is per-monitor and DPI-aware, but it has only been tested on one 1920×1080 display at 125%.
+- **Nudge subgrid key routing is incomplete in the hook path.** The overlay capture policy currently routes only nudge movement and click keys in nudge mode, so subgrid label letters (`sadfewcpg`) and `n`/`m` in nudge pass through and cancel the session instead of reaching the controller; grid-mode `n` and normal label typing work, and the controller behavior was exercised by direct calls in the live harness. This needs a fix in the overlay capture policy.
+- **Some combinations are still unverified.** Local Phase 1A/1B-1 checks used Debug/JIT builds, controlled child windows, synthetic hook input, and fake layouts in Core tests; real non-US/CJK layouts (German, AZERTY, Russian), real IME/Filter Keys/screen-reader/elevated states, real fullscreen games, and the .NET 10 NativeAOT publish still need a Windows CI or real-machine pass. Sticky Keys detection and a controlled fullscreen-cover window were live-triggered in Phase 1A and restored. In Phase 1B-1, high contrast was validated from probed system colors and direct palette rendering, not an actual Windows high-contrast session; desktop icons under `OnlyForeground` were verified with a synthetic desktop shell because the active window covered the real icons; scan timeout/busy fallback notices were not forced live (they share the helper verified through the zero-target fallback); and the full app was not launched with the tray/hook. The memory table predates the .NET 10 move; .NET 10 NativeAOT measurements are pending.
+- **No network, no telemetry.** Debug logging is off by default and does no file I/O on the keyboard hook. Set `KEYPECK_DEBUG=1` or `"DebugLog": true` in `settings.json` for a queued debug log at `%TEMP%\KeyPeck-debug.log` (bounded queue, drops oldest lines under load, flushed on exit; it records overlay key codes, process names, and action traces). The environment variable forces logging on even when `DebugLog` is `false`. When logging is enabled only by the setting, the startup "Session notification registered" line can be missing because it is written before the setting is applied.
 
 ## Development
 
-Requires the .NET 10 SDK (`net10.0-windows`). The Core suite has 727 xUnit tests.
+Requires the .NET 10 SDK (`net10.0-windows`). The Core suite has 806 xUnit tests.
 
 ```powershell
 dotnet test KeyPeck.sln --nologo
@@ -199,9 +209,9 @@ Publishing uses NativeAOT, which needs the Visual Studio C++ build tools with th
 
 Projects:
 
-- `src/KeyPeck.Core` — label matching, grid layout, badge placement, profiles/settings migration and storage, key chords/layout resolver/keymap, context policy/detectors, shortcut/overlay/session state machines, typing-guard/focus-blur/target policies, input focus picking, UIA quarantine, process cache policy, and replay/log queues.
+- `src/KeyPeck.Core` — label matching, grid/subgrid layout and nudge HUD layout, overlay theme/metrics, badge placement, profiles/settings migration and storage, key chords/layout resolver/keymap, context policy/detectors, shortcut/overlay/session state machines, typing-guard/focus-blur/target policies, input focus picking, UIA quarantine, process cache policy, and replay/log queues.
 - `src/KeyPeck` — Win32 tray app: hooks, typing guard with context detection, Windows keyboard-layout adapter, raw COM UIA scanner, action executor, layered overlay, controller, tray with Skip this app, settings window.
-- `tests/KeyPeck.Core.Tests` - xUnit tests for Core (727 tests).
+- `tests/KeyPeck.Core.Tests` - xUnit tests for Core (806 tests).
 
 Design notes live in [docs/design.md](docs/design.md).
 
