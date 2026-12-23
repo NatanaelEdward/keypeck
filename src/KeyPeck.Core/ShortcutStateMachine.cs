@@ -453,7 +453,8 @@ public sealed class ShortcutStateMachine
         _latchedVk = VirtualKeys.G;
     }
 
-    private void ClearPendingG()
+    // Clears pending g without dropping modifier or suppressed-key state (pause/tray).
+    public void ClearPendingG()
     {
         _pendingG = false;
         _pendingGForeground = 0;

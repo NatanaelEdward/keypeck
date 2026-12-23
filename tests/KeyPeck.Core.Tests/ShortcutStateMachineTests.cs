@@ -514,6 +514,25 @@ public class ShortcutStateMachineTests
     }
 
     [Fact]
+    public void PendingG_ClearPendingGKeepsModifiersAndSuppressedKeyUp()
+    {
+        var machine = new ShortcutStateMachine();
+        var ctx = Ctx(typingGuard: static () => false);
+        KeyDown(machine, VirtualKeys.G, ctx);
+        Press(machine, VirtualKeys.LShift, ctx);
+
+        machine.ClearPendingG();
+
+        Assert.False(machine.HasPendingG);
+        Assert.Equal(ModifierKeys.Shift, machine.Modifiers);
+        Assert.Equal(HookDisposition.Suppress, KeyUp(machine, VirtualKeys.G, ctx).Disposition);
+        var next = KeyDown(machine, VkX, ctx);
+        Assert.Equal(HookDisposition.PassThrough, next.Disposition);
+        Assert.Null(next.ReplayKeys);
+        Assert.Equal(new ShortcutDecision(HookDisposition.PassThrough), machine.ProcessPendingGTimeout(ctx, long.MaxValue));
+    }
+
+    [Fact]
     public void PendingG_PauseHotkeyDropsPendingAndTogglesPause()
     {
         var machine = new ShortcutStateMachine();

@@ -25,7 +25,7 @@ internal sealed class HintController : IDisposable
     private readonly OverlayManager _overlays;
     private readonly MouseHook _mouseHook;
 
-    private State _state = State.Idle;
+    private volatile State _state = State.Idle;
     private int _activeFlag;
     private volatile bool _paused;
     private IntPtr _foregroundHwnd;
@@ -60,6 +60,17 @@ internal sealed class HintController : IDisposable
     public bool IsActive => Volatile.Read(ref _activeFlag) != 0;
 
     public bool IsPaused => _paused;
+
+    public OverlayMode Mode => _state switch
+    {
+        State.Scanning => OverlayMode.Scanning,
+        State.Hints => OverlayMode.Hints,
+        State.Grid => OverlayMode.Grid,
+        State.Nudge => OverlayMode.Nudge,
+        _ => OverlayMode.None,
+    };
+
+    public Action? ForegroundChanged { get; set; }
 
     public void RequestHintMode()
     {
@@ -140,6 +151,13 @@ internal sealed class HintController : IDisposable
         {
             DebugLog.Write($"Foreground changed 0x{_foregroundHwnd.ToInt64():X} -> 0x{current.ToInt64():X}; cancelling");
             Cancel();
+            try
+            {
+                ForegroundChanged?.Invoke();
+            }
+            catch
+            {
+            }
         }
     }
 

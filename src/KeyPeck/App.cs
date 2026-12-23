@@ -61,7 +61,7 @@ internal sealed class App : IDisposable
         _hook = new KeyboardHook
         {
             IsPaused = () => _controller?.IsPaused ?? true,
-            IsOverlayActive = () => _controller?.IsActive ?? false,
+            IsOverlayMode = () => _controller?.Mode ?? OverlayMode.None,
             ShouldPassShortcutKeys = _typingGuard.ShouldPassShortcut,
             ShouldPassUnconditionalShortcut = _typingGuard.ShouldSkipShortcut,
             EscapePressed = _typingGuard.HandleEscape,
@@ -71,7 +71,9 @@ internal sealed class App : IDisposable
         _hook.ShiftFTriggered += () => _controller?.RequestHintMode();
         _hook.AltSemicolonTriggered += () => _controller?.RequestHintMode();
         _hook.PauseHotkeyTriggered += () => _dispatcher.Post(TogglePause);
+        _hook.CancelRequested += () => _controller?.RequestCancel();
         _hook.OverlayKeyDown += (vk, shift, alt) => _controller?.HandleHookKey(vk, shift, alt);
+        _controller.ForegroundChanged = () => _hook?.ResetInputState();
         _hook.ScrollDown += () => _controller?.RequestScroll(true);
         _hook.ScrollUp += () => _controller?.RequestScroll(false);
         _hook.ScrollCentered += down => _controller?.RequestScroll(down, true);
@@ -216,6 +218,7 @@ internal sealed class App : IDisposable
         }
 
         _controller.TogglePause();
+        _hook?.ClearPendingG();
         _paused = _controller.IsPaused;
         _tray?.SetPaused(_paused);
     }
