@@ -583,7 +583,8 @@ internal sealed class HintController : IDisposable
             return;
         }
 
-        if (label == 'm' && !alt)
+        // n is absent from HintLabels.Alphabet, so it cannot shadow any grid label; m stays typeable.
+        if (label == 'n' && !alt)
         {
             CycleMonitorToGrid();
             return;
@@ -729,7 +730,8 @@ internal sealed class HintController : IDisposable
             return;
         }
 
-        if (_sessionKeymap.TryGetLabelCharacter(vk, out var ch) && ch == 'm' && !alt)
+        // n cycles in every mode; m remains a Nudge-only alias because subgrid labels exclude both.
+        if (_sessionKeymap.TryGetLabelCharacter(vk, out var ch) && (ch == 'n' || ch == 'm') && !alt)
         {
             CycleMonitorToGrid();
             return;
