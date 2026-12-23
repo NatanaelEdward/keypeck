@@ -25,7 +25,8 @@ public static class OverlayCapturePolicy
         ModifierKeys modifiers,
         bool isRepeat,
         bool isPauseHotkey,
-        OverlayMode mode)
+        OverlayMode mode,
+        Keymap? keymap = null)
     {
         if (isPauseHotkey)
         {
@@ -47,17 +48,48 @@ public static class OverlayCapturePolicy
             return OverlayKeyRoute.PassThroughAndCancel;
         }
 
-        var routeKey = mode switch
-        {
-            OverlayMode.Scanning => virtualKey is VirtualKeys.Escape or VirtualKeys.SemicolonUs,
-            OverlayMode.Hints => IsHintKey(virtualKey),
-            OverlayMode.Grid => IsGridKey(virtualKey),
-            OverlayMode.Nudge => IsNudgeKey(virtualKey),
-            _ => false,
-        };
+        var routeKey = keymap is null
+            ? RouteLegacyKey(virtualKey, mode)
+            : RouteKeymapKey(virtualKey, modifiers, mode, keymap);
 
         return routeKey ? OverlayKeyRoute.SuppressAndRoute : OverlayKeyRoute.PassThroughAndCancel;
     }
+
+    private static bool RouteLegacyKey(int virtualKey, OverlayMode mode) => mode switch
+    {
+        OverlayMode.Scanning => virtualKey is VirtualKeys.Escape or VirtualKeys.SemicolonUs,
+        OverlayMode.Hints => IsHintKey(virtualKey),
+        OverlayMode.Grid => IsGridKey(virtualKey),
+        OverlayMode.Nudge => IsNudgeKey(virtualKey),
+        _ => false,
+    };
+
+    private static bool RouteKeymapKey(int virtualKey, ModifierKeys modifiers, OverlayMode mode, Keymap keymap) =>
+        mode switch
+        {
+            OverlayMode.Scanning => virtualKey == VirtualKeys.Escape
+                || MatchesGridKey(keymap, virtualKey, modifiers),
+            OverlayMode.Hints => IsLabelKey(keymap, virtualKey)
+                || virtualKey is VirtualKeys.Back or VirtualKeys.Escape
+                || MatchesGridKey(keymap, virtualKey, modifiers),
+            OverlayMode.Grid => IsLabelKey(keymap, virtualKey)
+                || virtualKey is VirtualKeys.Back or VirtualKeys.Escape,
+            OverlayMode.Nudge => keymap.MatchesNudgeKey(virtualKey, modifiers, out _)
+                || virtualKey is VirtualKeys.R or VirtualKeys.Return or VirtualKeys.Space
+                    or VirtualKeys.Back or VirtualKeys.Escape,
+            _ => false,
+        };
+
+    private static bool IsLabelKey(Keymap keymap, int virtualKey) =>
+        keymap.TryGetLabelCharacter(virtualKey, out var label)
+        && label is >= 'a' and <= 'z';
+
+    // Shift/Alt never canceled capture, so a grid key with those extra modifiers still routes.
+    private static bool MatchesGridKey(Keymap keymap, int virtualKey, ModifierKeys modifiers) =>
+        keymap.MatchesGridKey(virtualKey, modifiers)
+        || keymap.MatchesGridKey(virtualKey, modifiers & ~ModifierKeys.Alt)
+        || keymap.MatchesGridKey(virtualKey, modifiers & ~ModifierKeys.Shift)
+        || keymap.MatchesGridKey(virtualKey, ModifierKeys.None);
 
     private static bool IsHintKey(int vk) =>
         vk is (>= 0x41 and <= 0x5A) or VirtualKeys.Back or VirtualKeys.Escape or VirtualKeys.SemicolonUs;
