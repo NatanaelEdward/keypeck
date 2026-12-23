@@ -270,12 +270,6 @@ internal static class SettingsWindow
         NativeMethods.GetWindowTextW(_extraBox, builder, builder.Capacity);
         var lines = builder.ToString().Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
 
-        var startWithWindows = GetCheck(_startWithWindowsCheck);
-        if (startWithWindows != StartupRegistration.IsEnabled())
-        {
-            StartupRegistration.SetEnabled(startWithWindows);
-        }
-
         var updated = new AppSettings
         {
             UseShiftF = shiftF,
@@ -286,6 +280,14 @@ internal static class SettingsWindow
 
         if (_onSave?.Invoke(updated) == false)
         {
+            return;
+        }
+
+        var startWithWindows = GetCheck(_startWithWindowsCheck);
+        if (startWithWindows != StartupRegistration.IsEnabled()
+            && !StartupRegistration.TrySetEnabled(startWithWindows, out var startupError))
+        {
+            NativeMethods.SetWindowTextW(_validation, startupError ?? "Could not update the startup setting.");
             return;
         }
 

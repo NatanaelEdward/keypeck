@@ -57,6 +57,56 @@ public class SettingsTests : IDisposable
     }
 
     [Fact]
+    public void Load_CorruptJson_PreservesOriginalInBackup()
+    {
+        const string corrupt = "{ \"UseShiftF\": tru";
+        File.WriteAllText(SettingsPath, corrupt);
+        var loaded = new SettingsStore(SettingsPath).Load();
+        Assert.True(loaded.UseShiftF);
+        Assert.Equal(corrupt, File.ReadAllText(SettingsPath + ".corrupt"));
+    }
+
+    [Fact]
+    public void Load_ValidFile_DoesNotCreateCorruptBackup()
+    {
+        var store = new SettingsStore(SettingsPath);
+        store.Save(new AppSettings { UseShiftF = false, UseAltSemicolon = true });
+        var loaded = store.Load();
+        Assert.False(loaded.UseShiftF);
+        Assert.True(loaded.UseAltSemicolon);
+        Assert.False(File.Exists(SettingsPath + ".corrupt"));
+    }
+
+    [Fact]
+    public void Load_LockedFile_ThrowsIOException()
+    {
+        File.WriteAllText(SettingsPath, "{\"UseShiftF\":false}");
+        using var locked = new FileStream(SettingsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        Assert.ThrowsAny<IOException>(() => new SettingsStore(SettingsPath).Load());
+    }
+
+    [Fact]
+    public void Save_JsonOmitsComputedHasEnabledTrigger()
+    {
+        new SettingsStore(SettingsPath).Save(new AppSettings());
+        var json = File.ReadAllText(SettingsPath);
+        Assert.DoesNotContain("HasEnabledTrigger", json, StringComparison.Ordinal);
+        Assert.Contains("\"UseShiftF\"", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Save_ReplacesExistingFileAndLeavesNoTemporaryFile()
+    {
+        var store = new SettingsStore(SettingsPath);
+        store.Save(new AppSettings { UseShiftF = true });
+        store.Save(new AppSettings { UseShiftF = false, UseAltSemicolon = true });
+        Assert.False(File.Exists(SettingsPath + ".tmp"));
+        var loaded = store.Load();
+        Assert.False(loaded.UseShiftF);
+        Assert.True(loaded.UseAltSemicolon);
+    }
+
+    [Fact]
     public void Load_BothTriggersDisabled_NormalizesToShiftF()
     {
         File.WriteAllText(SettingsPath, "{\"UseShiftF\":false,\"UseAltSemicolon\":false}");

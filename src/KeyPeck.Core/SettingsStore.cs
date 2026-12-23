@@ -42,10 +42,6 @@ public sealed class SettingsStore
             TryBackupCorruptFile();
             return new AppSettings();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
-        {
-            return new AppSettings();
-        }
     }
 
     public void Save(AppSettings settings)
@@ -66,7 +62,13 @@ public sealed class SettingsStore
         var tempPath = Path + ".tmp";
         try
         {
-            File.WriteAllText(tempPath, json);
+            var bytes = System.Text.Encoding.UTF8.GetBytes(json);
+            using (var stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
+
             File.Move(tempPath, Path, overwrite: true);
         }
         finally

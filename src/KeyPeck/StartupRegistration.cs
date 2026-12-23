@@ -1,3 +1,4 @@
+using KeyPeck.Core;
 using Microsoft.Win32;
 
 namespace KeyPeck;
@@ -12,7 +13,8 @@ internal static class StartupRegistration
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, false);
-            return key?.GetValue(ValueName) is string value && value.Length > 0;
+            return key?.GetValue(ValueName) is string value
+                && StartupPolicy.IsCurrentCommand(value, Environment.ProcessPath ?? string.Empty);
         }
         catch
         {
@@ -20,31 +22,50 @@ internal static class StartupRegistration
         }
     }
 
-    public static void SetEnabled(bool enabled)
+    public static bool TrySetEnabled(bool enabled, out string? error)
     {
+        error = null;
         try
         {
+            var path = enabled ? Environment.ProcessPath : null;
+            if (enabled && string.IsNullOrEmpty(path))
+            {
+                error = "Could not determine the KeyPeck executable path.";
+                return false;
+            }
+
             using var key = Registry.CurrentUser.CreateSubKey(RunKeyPath, true);
             if (key == null)
             {
-                return;
+                error = "Could not open the Windows startup registry key.";
+                return false;
             }
 
             if (enabled)
             {
-                var path = Environment.ProcessPath;
-                if (!string.IsNullOrEmpty(path))
-                {
-                    key.SetValue(ValueName, "\"" + path + "\"");
-                }
+                key.SetValue(ValueName, "\"" + path + "\"");
             }
             else
             {
                 key.DeleteValue(ValueName, false);
             }
+
+            return true;
         }
-        catch
+        catch (UnauthorizedAccessException)
         {
+            error = "Windows denied access to the startup setting.";
+            return false;
+        }
+        catch (System.Security.SecurityException)
+        {
+            error = "Windows denied access to the startup setting.";
+            return false;
+        }
+        catch (Exception ex)
+        {
+            error = "Could not update the startup setting: " + ex.Message;
+            return false;
         }
     }
 }

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace KeyPeck.Core;
 
 public sealed class AppSettings
@@ -26,6 +28,7 @@ public sealed class AppSettings
         set => _extraSkippedProcesses = value ?? new List<string>();
     }
 
+    [JsonIgnore]
     public bool HasEnabledTrigger => UseShiftF || UseAltSemicolon;
 
     public bool ShouldSkipProcess(string? processName)

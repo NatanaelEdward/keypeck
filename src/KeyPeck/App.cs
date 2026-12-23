@@ -24,6 +24,7 @@ internal sealed class App : IDisposable
     private MouseHook? _mouseHook;
     private TypingGuard? _typingGuard;
     private bool _paused;
+    private bool _settingsReadOnly;
     private bool _shuttingDown;
     private bool _sessionNotificationRegistered;
 
@@ -54,7 +55,16 @@ internal sealed class App : IDisposable
         DebugLog.Write($"Session notification registered={_sessionNotificationRegistered} error={sessionError}");
         _dispatcher.Attach(_hwnd);
         _settingsStore = new SettingsStore(SettingsStore.GetDefaultPath());
-        _settings = _settingsStore.Load();
+        try
+        {
+            _settings = _settingsStore.Load();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            _settings = new AppSettings();
+            _settingsReadOnly = true;
+            DebugLog.Write($"Settings load failed; running with defaults read-only: {ex.GetType().Name}: {ex.Message}");
+        }
 
         _typingGuard = new TypingGuard(() => _settings);
         var scanner = new UiaScanner(() => _settings);
@@ -97,6 +107,16 @@ internal sealed class App : IDisposable
         _tray.HelpRequested += ShowHelp;
         _tray.QuitRequested += () => NativeMethods.PostQuitMessage(0);
         _taskbarCreatedMessage = NativeMethods.RegisterWindowMessageW("TaskbarCreated");
+        if (_settingsReadOnly)
+        {
+            NativeMethods.MessageBoxW(
+                _hwnd,
+                "KeyPeck could not read settings.json, so it is running with default settings and will not save changes. " +
+                "Fix or remove the file, then restart KeyPeck.",
+                "KeyPeck",
+                NativeMethods.MB_OK | NativeMethods.MB_ICONWARNING | NativeMethods.MB_SETFOREGROUND);
+        }
+
         if (openSettings)
         {
             OpenSettings();
@@ -312,6 +332,12 @@ internal sealed class App : IDisposable
 
     private bool SaveSettings(AppSettings settings)
     {
+        if (_settingsReadOnly)
+        {
+            ShowSaveError("Settings could not be loaded at startup, so KeyPeck will not overwrite the existing settings file. Restart KeyPeck after fixing the file.");
+            return false;
+        }
+
         try
         {
             _settingsStore.Save(settings);
@@ -319,14 +345,19 @@ internal sealed class App : IDisposable
         }
         catch (Exception ex)
         {
-            var owner = SettingsWindow.Handle != IntPtr.Zero ? SettingsWindow.Handle : _hwnd;
-            NativeMethods.MessageBoxW(
-                owner,
-                "Could not save settings: " + ex.Message,
-                "KeyPeck",
-                NativeMethods.MB_OK | NativeMethods.MB_ICONWARNING | NativeMethods.MB_SETFOREGROUND);
+            ShowSaveError("Could not save settings: " + ex.Message);
             return false;
         }
+    }
+
+    private void ShowSaveError(string message)
+    {
+        var owner = SettingsWindow.Handle != IntPtr.Zero ? SettingsWindow.Handle : _hwnd;
+        NativeMethods.MessageBoxW(
+            owner,
+            message,
+            "KeyPeck",
+            NativeMethods.MB_OK | NativeMethods.MB_ICONWARNING | NativeMethods.MB_SETFOREGROUND);
     }
 
     private void ShowHelp()
