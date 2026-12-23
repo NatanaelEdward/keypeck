@@ -116,6 +116,11 @@ internal static partial class NativeMethods
     public const uint NIF_MESSAGE = 1;
     public const uint NIF_ICON = 2;
     public const uint NIF_TIP = 4;
+    public const int NIN_BALLOONUSERCLICK = 0x0405;
+    public const int SM_CXSMICON = 49;
+    public const int SM_CYSMICON = 50;
+    public const uint DI_MASK = 0x0001;
+    public const uint DI_NORMAL = 0x0003;
 
     public const uint ULW_ALPHA = 2;
     public const byte AC_SRC_OVER = 0;
@@ -328,6 +333,36 @@ internal static partial class NativeMethods
 
     [DllImport("gdi32.dll")]
     public static extern IntPtr SelectObject(IntPtr hdc, IntPtr hObject);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ICONINFO
+    {
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool fIcon;
+        public int xHotspot;
+        public int yHotspot;
+        public IntPtr hbmMask;
+        public IntPtr hbmColor;
+    }
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    public static extern IntPtr CreateBitmap(int nWidth, int nHeight, uint nPlanes, uint nBitCount, byte[]? lpBits);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool DrawIconEx(
+        IntPtr hdc,
+        int xLeft,
+        int yTop,
+        IntPtr hIcon,
+        int cxWidth,
+        int cyHeight,
+        uint istepIfAniCur,
+        IntPtr hbrFlickerFreeDraw,
+        uint diFlags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr CreateIconIndirect(ref ICONINFO piconinfo);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct BITMAPINFOHEADER
