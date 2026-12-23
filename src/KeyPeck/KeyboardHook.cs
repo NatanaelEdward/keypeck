@@ -19,6 +19,7 @@ internal sealed class KeyboardHook : IDisposable
     };
 
     private static readonly ShortcutContext ResyncContext = new();
+    private static readonly int[] PendingGReplay = { VirtualKeys.G };
 
     private static KeyboardHook? _current;
     private readonly NativeMethods.LowLevelKeyboardProc _proc;
@@ -353,7 +354,7 @@ internal sealed class KeyboardHook : IDisposable
             if (_pendingGTimerId == UIntPtr.Zero)
             {
                 _machine.ClearPendingG();
-                _replay.Enqueue(new[] { VirtualKeys.G });
+                _replay.Enqueue(PendingGReplay);
                 if (DebugLog.Enabled)
                 {
                     DebugLog.Write("pending g timer failed; replayed");

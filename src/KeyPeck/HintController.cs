@@ -67,7 +67,7 @@ internal sealed class HintController : IDisposable
         State.Hints => OverlayMode.Hints,
         State.Grid => OverlayMode.Grid,
         State.Nudge => OverlayMode.Nudge,
-        _ => OverlayMode.None,
+        _ => IsActive ? OverlayMode.Scanning : OverlayMode.None,
     };
 
     public Action? ForegroundChanged { get; set; }

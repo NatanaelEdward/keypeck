@@ -1,3 +1,4 @@
+using KeyPeck.Core;
 using KeyPeck.Native;
 
 namespace KeyPeck;
@@ -5,12 +6,9 @@ namespace KeyPeck;
 // Sends replayed keys from a dedicated thread so the low-level hook never calls SendInput.
 internal sealed class KeyReplayWorker : IDisposable
 {
-    private const int Capacity = 256;
-    private readonly int[] _buffer = new int[Capacity];
+    private readonly KeyReplayQueue _queue = new();
     private readonly AutoResetEvent _signal = new(false);
     private readonly Thread _thread;
-    private long _head;
-    private long _tail;
     private int _disposed;
 
     public KeyReplayWorker()
@@ -23,7 +21,7 @@ internal sealed class KeyReplayWorker : IDisposable
         _thread.Start();
     }
 
-    // Single producer: the hook thread. The fixed ring keeps the hook callback allocation-free.
+    // Single producer: the hook thread. Fixed ring avoids locks and collection growth in the callback.
     public void Enqueue(IReadOnlyList<int> keys)
     {
         if (keys == null || keys.Count == 0 || Volatile.Read(ref _disposed) != 0)
@@ -31,20 +29,12 @@ internal sealed class KeyReplayWorker : IDisposable
             return;
         }
 
-        var head = Volatile.Read(ref _head);
-        var tail = Volatile.Read(ref _tail);
-        if (keys.Count > Capacity - (head - tail))
+        // shortcut: fixed 256-key replay ring drops on overflow, upgrade if replays ever exceed it
+        if (!_queue.TryEnqueue(keys))
         {
-            // shortcut: fixed 256-key replay ring drops on overflow, upgrade if replays ever exceed it
             return;
         }
 
-        for (var i = 0; i < keys.Count; i++)
-        {
-            _buffer[(int)((head + i) % Capacity)] = keys[i];
-        }
-
-        Volatile.Write(ref _head, head + keys.Count);
         try
         {
             _signal.Set();
@@ -79,30 +69,26 @@ internal sealed class KeyReplayWorker : IDisposable
     {
         while (Volatile.Read(ref _disposed) == 0)
         {
-            var tail = Volatile.Read(ref _tail);
-            var head = Volatile.Read(ref _head);
-            if (tail == head)
+            if (_queue.TryDequeue(out var vk))
             {
                 try
                 {
-                    _signal.WaitOne();
+                    NativeMethods.ReplayKey((ushort)vk);
                 }
-                catch (ObjectDisposedException)
+                catch
                 {
-                    return;
                 }
 
                 continue;
             }
 
-            var vk = _buffer[(int)(tail % Capacity)];
-            Volatile.Write(ref _tail, tail + 1);
             try
             {
-                NativeMethods.ReplayKey((ushort)vk);
+                _signal.WaitOne();
             }
-            catch
+            catch (ObjectDisposedException)
             {
+                return;
             }
         }
     }

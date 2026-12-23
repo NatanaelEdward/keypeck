@@ -44,6 +44,8 @@ internal sealed class TypingGuard : IDisposable
         }
     }
 
+    public Action? ForegroundChanged { get; set; }
+
     public void Dispose()
     {
         if (_disposed)
@@ -205,6 +207,10 @@ internal sealed class TypingGuard : IDisposable
             }
 
             _monitor.NotifyChanged();
+            if (eventType == NativeMethods.EVENT_SYSTEM_FOREGROUND)
+            {
+                ForegroundChanged?.Invoke();
+            }
         }
         catch
         {

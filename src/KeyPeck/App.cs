@@ -74,6 +74,7 @@ internal sealed class App : IDisposable
         _hook.CancelRequested += () => _controller?.RequestCancel();
         _hook.OverlayKeyDown += (vk, shift, alt) => _controller?.HandleHookKey(vk, shift, alt);
         _controller.ForegroundChanged = () => _hook?.ResetInputState();
+        _typingGuard.ForegroundChanged = () => _hook?.ResetInputState();
         _hook.ScrollDown += () => _controller?.RequestScroll(true);
         _hook.ScrollUp += () => _controller?.RequestScroll(false);
         _hook.ScrollCentered += down => _controller?.RequestScroll(down, true);
