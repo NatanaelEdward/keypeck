@@ -59,11 +59,14 @@ internal sealed class OverlayManager : IDisposable
         IReadOnlySet<int>? visibleIndices = null,
         double badgeScale = 1.0)
     {
-        EnsureHintLayout(targets, labels, badgeScale);
+        var scale = OverlayMetrics.NormalizeBadgeScale(badgeScale);
+        EnsureHintLayout(targets, labels, scale);
         if (_cachedMonitors == null || _cachedBadges == null)
         {
             return false;
         }
+
+        var palette = ResolvePalette();
 
         var visibleBadges = new Dictionary<IntPtr, List<OverlayBadge>>();
         var unionBounds = new Dictionary<IntPtr, PixelRect>();
@@ -101,7 +104,15 @@ internal sealed class OverlayManager : IDisposable
             var monitor = _cachedMonitors[handle];
             var overlay = GetOrCreateOverlay(handle);
             if (!overlay.IsValid
-                || !overlay.TryRender(bounds, badges, cells: null, dim: false, monitor.DpiScaleX, monitor.DpiScaleY))
+                || !overlay.TryRender(
+                    bounds,
+                    badges,
+                    cells: null,
+                    dim: false,
+                    monitor.DpiScaleX,
+                    monitor.DpiScaleY,
+                    badgeScale: scale,
+                    palette: palette))
             {
                 ok = false;
                 continue;
@@ -121,10 +132,20 @@ internal sealed class OverlayManager : IDisposable
         IReadOnlySet<int>? visibleIndices = null,
         double badgeScale = 1.0)
     {
-        var badges = CreateGridBadges(cells, prefix, visibleIndices, monitor, badgeScale);
+        var scale = OverlayMetrics.NormalizeBadgeScale(badgeScale);
+        var palette = ResolvePalette();
+        var badges = CreateGridBadges(cells, prefix, visibleIndices, monitor, scale);
         var overlay = GetOrCreateOverlay(monitor.Handle);
         var ok = overlay.IsValid
-            && overlay.TryRender(monitor.Bounds, badges, cells, dim: true, monitor.DpiScaleX, monitor.DpiScaleY);
+            && overlay.TryRender(
+                monitor.Bounds,
+                badges,
+                cells,
+                dim: true,
+                monitor.DpiScaleX,
+                monitor.DpiScaleY,
+                badgeScale: scale,
+                palette: palette);
         var shown = new HashSet<IntPtr>();
         if (ok)
         {
@@ -144,11 +165,22 @@ internal sealed class OverlayManager : IDisposable
         NudgeHud hud,
         double badgeScale = 1.0)
     {
-        var badges = CreateGridBadges(subgridCells, prefix, visibleIndices, monitor, badgeScale);
+        var scale = OverlayMetrics.NormalizeBadgeScale(badgeScale);
+        var palette = ResolvePalette();
+        var badges = CreateGridBadges(subgridCells, prefix, visibleIndices, monitor, scale);
         var bounds = NudgeHudLayout.OverlayBounds(cellBounds, hud.BadgeRect);
         var overlay = GetOrCreateOverlay(monitor.Handle);
         var ok = overlay.IsValid
-            && overlay.TryRender(bounds, badges, subgridCells, dim: false, monitor.DpiScaleX, monitor.DpiScaleY, hud);
+            && overlay.TryRender(
+                bounds,
+                badges,
+                subgridCells,
+                dim: false,
+                monitor.DpiScaleX,
+                monitor.DpiScaleY,
+                hud,
+                scale,
+                palette);
         var shown = new HashSet<IntPtr>();
         if (ok)
         {
@@ -196,6 +228,9 @@ internal sealed class OverlayManager : IDisposable
 
             var cell = cells[i];
             var (width, height) = GridBadgeSize(cell.Label, monitor, badgeScale);
+            // Keep scaled badges inside their cell so dense subgrids do not overlap.
+            width = Math.Min(width, Math.Max(1, cell.Bounds.Width));
+            height = Math.Min(height, Math.Max(1, cell.Bounds.Height));
             var rect = new PixelRect(
                 cell.Bounds.X + Math.Max(0, (cell.Bounds.Width - width) / 2),
                 cell.Bounds.Y + Math.Max(0, (cell.Bounds.Height - height) / 2),
@@ -309,13 +344,31 @@ internal sealed class OverlayManager : IDisposable
         return new PixelRect(left, top, right - left, bottom - top);
     }
 
-    private static (int Width, int Height) HintBadgeSize(string label, MonitorInfo monitor, double badgeScale) => (
-        (int)Math.Ceiling((9 * label.Length + 12) * monitor.DpiScaleX * badgeScale),
-        (int)Math.Ceiling(19 * monitor.DpiScaleY * badgeScale));
+    // Re-read per show so Windows high-contrast/theme changes apply without restarting.
+    private static OverlayPalette ResolvePalette()
+    {
+        if (!NativeMethods.IsHighContrastOn())
+        {
+            return OverlayTheme.Default;
+        }
 
-    private static (int Width, int Height) GridBadgeSize(string label, MonitorInfo monitor, double badgeScale) => (
-        (int)Math.Ceiling((10 * label.Length + 16) * monitor.DpiScaleX * badgeScale),
-        (int)Math.Ceiling(24 * monitor.DpiScaleY * badgeScale));
+        return OverlayTheme.HighContrast(
+            ToArgb(NativeMethods.COLOR_WINDOW),
+            ToArgb(NativeMethods.COLOR_WINDOWTEXT),
+            ToArgb(NativeMethods.COLOR_BTNFACE),
+            ToArgb(NativeMethods.COLOR_BTNTEXT),
+            ToArgb(NativeMethods.COLOR_HIGHLIGHT),
+            ToArgb(NativeMethods.COLOR_HIGHLIGHTTEXT));
+    }
+
+    private static int ToArgb(int colorIndex) =>
+        unchecked((int)(0xFF000000 | NativeMethods.GetSysColor(colorIndex)));
+
+    private static (int Width, int Height) HintBadgeSize(string label, MonitorInfo monitor, double badgeScale) =>
+        OverlayMetrics.HintBadgeSize(label, monitor.DpiScaleX, monitor.DpiScaleY, badgeScale);
+
+    private static (int Width, int Height) GridBadgeSize(string label, MonitorInfo monitor, double badgeScale) =>
+        OverlayMetrics.GridBadgeSize(label, monitor.DpiScaleX, monitor.DpiScaleY, badgeScale);
 
     private sealed record HintBadgeLayout(int Index, string Label, PixelRect Rect);
 }

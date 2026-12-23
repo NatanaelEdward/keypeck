@@ -89,11 +89,17 @@ public static class NudgeHudLayout
         int pointerX,
         int pointerY,
         string cellLabel,
-        int monitorNumber)
+        int monitorNumber,
+        double dpiScaleX = 1,
+        double dpiScaleY = 1,
+        double badgeScale = 1)
     {
+        var scale = OverlayMetrics.NormalizeBadgeScale(badgeScale);
+        var dpiX = OverlayMetrics.ValidDpi(dpiScaleX) * scale;
+        var dpiY = OverlayMetrics.ValidDpi(dpiScaleY) * scale;
         var text = $"M{monitorNumber} {cellLabel} {pointerX},{pointerY}";
-        var width = Math.Max(80, (text.Length * 7) + 12);
-        var height = HudHeight;
+        var width = OverlayMetrics.ToPixels(Math.Max(80, (text.Length * 7) + 12) * dpiX);
+        var height = OverlayMetrics.ToPixels(HudHeight * dpiY);
 
         int x;
         int y;

@@ -55,8 +55,17 @@ internal static partial class NativeMethods
 
     public const uint SPI_GETFILTERKEYS = 0x0032;
     public const uint SPI_GETSTICKYKEYS = 0x003A;
+    public const uint SPI_GETHIGHCONTRAST = 0x0042;
     public const uint FKF_FILTERKEYSON = 0x00000001;
     public const uint SKF_STICKYKEYSON = 0x00000001;
+    public const uint HCF_HIGHCONTRASTON = 0x00000001;
+
+    public const int COLOR_WINDOW = 5;
+    public const int COLOR_WINDOWTEXT = 8;
+    public const int COLOR_HIGHLIGHT = 13;
+    public const int COLOR_HIGHLIGHTTEXT = 14;
+    public const int COLOR_BTNFACE = 15;
+    public const int COLOR_BTNTEXT = 18;
 
     public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
     public const uint EVENT_SYSTEM_MOVESIZESTART = 0x000A;
@@ -216,6 +225,16 @@ internal static partial class NativeMethods
         public uint iDelayMSec;
         public uint iRepeatMSec;
         public uint iBounceMSec;
+    }
+
+    // Probed on Windows 11 x64: SPI_GETHIGHCONTRAST accepts cbSize/uiParam 16
+    // (12 on x86); pad storage to keep probing from overrunning like STICKYKEYS.
+    [StructLayout(LayoutKind.Sequential, Size = 64)]
+    public struct HIGHCONTRASTW
+    {
+        public uint cbSize;
+        public uint dwFlags;
+        public IntPtr lpszDefaultScheme;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -417,6 +436,13 @@ internal static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool SystemParametersInfoW(uint uiAction, uint uiParam, ref FILTERKEYS pvParam, uint fWinIni);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SystemParametersInfoW(uint uiAction, uint uiParam, ref HIGHCONTRASTW pvParam, uint fWinIni);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetSysColor(int nIndex);
+
     [DllImport("shcore.dll")]
     public static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
 
@@ -541,6 +567,30 @@ internal static partial class NativeMethods
             }
 
             return filterOk && (filter.dwFlags & FKF_FILTERKEYSON) != 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool IsHighContrastOn()
+    {
+        try
+        {
+            var highContrast = new HIGHCONTRASTW { cbSize = (uint)(IntPtr.Size == 8 ? 16 : 12) };
+            var ok = SystemParametersInfoW(SPI_GETHIGHCONTRAST, highContrast.cbSize, ref highContrast, 0);
+            if (!ok)
+            {
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write($"SPI_GETHIGHCONTRAST failed error={Marshal.GetLastWin32Error()}");
+                }
+
+                return false;
+            }
+
+            return (highContrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
         }
         catch
         {

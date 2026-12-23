@@ -675,7 +675,10 @@ internal sealed class HintController : IDisposable
             _nudgeX,
             _nudgeY,
             _selectedCell.Label,
-            _nudgeMonitorNumber);
+            _nudgeMonitorNumber,
+            _activeMonitor.DpiScaleX,
+            _activeMonitor.DpiScaleY,
+            _settings.BadgeScale);
         _nudgeHud = hud;
         var prefix = _subgridMatcher?.Prefix ?? string.Empty;
         var visible = _subgridMatcher != null ? new HashSet<int>(_subgridMatcher.VisibleIndices) : null;

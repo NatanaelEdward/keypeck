@@ -135,6 +135,85 @@ public class NudgeHudLayoutTests
     }
 
     [Fact]
+    public void Create_ScalesGeometryWithDpi()
+    {
+        var monitor = new PixelRect(0, 0, 1920, 1080);
+        var cell = new PixelRect(100, 200, 200, 100);
+
+        var hud = NudgeHudLayout.Create(
+            monitor,
+            cell,
+            150,
+            273,
+            "s",
+            2,
+            dpiScaleX: 1.25,
+            dpiScaleY: 1.25);
+
+        Assert.Equal(new PixelRect(100, 168, 120, 28), hud.BadgeRect);
+    }
+
+    [Fact]
+    public void Create_ScalesGeometryWithDpiAndBadgeScale()
+    {
+        var monitor = new PixelRect(0, 0, 1920, 1080);
+        var cell = new PixelRect(100, 200, 200, 100);
+
+        var hud = NudgeHudLayout.Create(
+            monitor,
+            cell,
+            150,
+            273,
+            "s",
+            2,
+            dpiScaleX: 1.25,
+            dpiScaleY: 1.25,
+            badgeScale: 2.0);
+
+        Assert.Equal(new PixelRect(100, 141, 240, 55), hud.BadgeRect);
+    }
+
+    [Fact]
+    public void Create_MinimumWidthScalesAndBadgeScaleIsNormalized()
+    {
+        var monitor = new PixelRect(0, 0, 1920, 1080);
+        var cell = new PixelRect(100, 200, 200, 100);
+
+        var hud = NudgeHudLayout.Create(
+            monitor,
+            cell,
+            1,
+            2,
+            "s",
+            1,
+            dpiScaleX: 2.0,
+            dpiScaleY: 2.0,
+            badgeScale: 0.5);
+
+        Assert.Equal(new PixelRect(100, 160, 128, 36), hud.BadgeRect);
+    }
+
+    [Fact]
+    public void Create_ClampsScaledBadgeToMonitorRightEdge()
+    {
+        var monitor = new PixelRect(0, 0, 500, 400);
+        var cell = new PixelRect(460, 200, 40, 50);
+
+        var hud = NudgeHudLayout.Create(
+            monitor,
+            cell,
+            5,
+            6,
+            "s",
+            1,
+            dpiScaleX: 1.25,
+            dpiScaleY: 1.25,
+            badgeScale: 2.0);
+
+        Assert.Equal(new PixelRect(300, 141, 200, 55), hud.BadgeRect);
+    }
+
+    [Fact]
     public void OverlayBounds_IsUnionOfCellAndBadge()
     {
         var cell = new PixelRect(100, 200, 200, 100);

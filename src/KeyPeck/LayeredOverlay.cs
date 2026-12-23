@@ -23,11 +23,6 @@ internal sealed class LayeredOverlay : IDisposable
     private const uint DibRgbColors = 0;
 
     private static readonly NativeMethods.WndProc WindowProc = OverlayWndProc;
-    private static readonly Brush BadgeBackground = new SolidBrush(Color.FromArgb(255, 247, 133));
-    private static readonly Brush BadgeText = new SolidBrush(Color.FromArgb(17, 17, 17));
-    private static readonly Brush BadgePrefix = new SolidBrush(Color.FromArgb(122, 96, 0));
-    private static readonly Brush DimBrush = new SolidBrush(Color.FromArgb(0x24, 0, 0, 0));
-    private static readonly Color BadgeBorderColor = Color.FromArgb(227, 190, 35);
     private static readonly StringFormat BadgeFormat = CreateBadgeFormat();
     private static bool _classRegistered;
 
@@ -44,6 +39,12 @@ internal sealed class LayeredOverlay : IDisposable
     private Pen? _borderPen;
     private float _fontScaleX;
     private float _fontScaleY;
+    private float _borderScale;
+    private OverlayPalette? _palette;
+    private Brush? _badgeBackground;
+    private Brush? _badgeText;
+    private Brush? _badgePrefix;
+    private Brush? _dimBrush;
     private bool _shown;
     private PixelRect _windowBounds;
 
@@ -76,7 +77,9 @@ internal sealed class LayeredOverlay : IDisposable
         bool dim,
         double scaleX,
         double scaleY,
-        NudgeHud? hud = null)
+        NudgeHud? hud = null,
+        double badgeScale = 1.0,
+        OverlayPalette? palette = null)
     {
         if (!IsValid
             || _hwnd == IntPtr.Zero
@@ -89,6 +92,8 @@ internal sealed class LayeredOverlay : IDisposable
 
         try
         {
+            var normalizedBadgeScale = OverlayMetrics.NormalizeBadgeScale(badgeScale);
+            EnsurePalette(palette ?? OverlayTheme.Default);
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
             var graphics = _graphics!;
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -97,19 +102,19 @@ internal sealed class LayeredOverlay : IDisposable
 
             if (dim)
             {
-                graphics.FillRectangle(DimBrush, 0, 0, windowBounds.Width, windowBounds.Height);
+                graphics.FillRectangle(_dimBrush!, 0, 0, windowBounds.Width, windowBounds.Height);
             }
 
             PixelRect? cellBounds = null;
             if (cells is { Count: > 0 })
             {
                 cellBounds = GetCellBounds(cells);
-                DrawGridLines(graphics, cells, cellBounds.Value, windowBounds, scaleX);
+                DrawGridLines(graphics, cells, cellBounds.Value, windowBounds, scaleX, normalizedBadgeScale);
             }
 
             if (badges.Count > 0 || hud != null)
             {
-                EnsureFonts(scaleX, scaleY);
+                EnsureFonts(scaleX, scaleY, normalizedBadgeScale);
             }
 
             foreach (var badge in badges)
@@ -122,14 +127,15 @@ internal sealed class LayeredOverlay : IDisposable
                     _borderPen!,
                     BadgeFormat,
                     scaleX,
-                    scaleY);
+                    scaleY,
+                    normalizedBadgeScale);
             }
 
             if (hud is { } nudgeHud)
             {
                 if (cellBounds is { } selectedCellBounds)
                 {
-                    DrawCrosshair(graphics, nudgeHud, selectedCellBounds, windowBounds, scaleX);
+                    DrawCrosshair(graphics, nudgeHud, selectedCellBounds, windowBounds, scaleX, normalizedBadgeScale);
                 }
 
                 DrawBadge(
@@ -140,7 +146,8 @@ internal sealed class LayeredOverlay : IDisposable
                     _borderPen!,
                     BadgeFormat,
                     scaleX,
-                    scaleY);
+                    scaleY,
+                    normalizedBadgeScale);
             }
 
             graphics.Flush(FlushIntention.Sync);
@@ -169,6 +176,7 @@ internal sealed class LayeredOverlay : IDisposable
     {
         DisposeSurface();
         DisposeFonts();
+        DisposePalette();
         if (_hwnd != IntPtr.Zero)
         {
             NativeMethods.DestroyWindow(_hwnd);
@@ -283,12 +291,45 @@ internal sealed class LayeredOverlay : IDisposable
         _surfaceHeight = 0;
     }
 
-    private void EnsureFonts(double scaleX, double scaleY)
+    private void EnsurePalette(OverlayPalette palette)
+    {
+        if (_palette == palette && _badgeBackground != null)
+        {
+            return;
+        }
+
+        DisposePalette();
+        _palette = palette;
+        _badgeBackground = new SolidBrush(Color.FromArgb(palette.BadgeBack));
+        _badgeText = new SolidBrush(Color.FromArgb(palette.BadgeText));
+        _badgePrefix = new SolidBrush(Color.FromArgb(palette.BadgePrefix));
+        _dimBrush = new SolidBrush(Color.FromArgb(palette.Dim));
+    }
+
+    private void DisposePalette()
+    {
+        _badgeBackground?.Dispose();
+        _badgeBackground = null;
+        _badgeText?.Dispose();
+        _badgeText = null;
+        _badgePrefix?.Dispose();
+        _badgePrefix = null;
+        _dimBrush?.Dispose();
+        _dimBrush = null;
+        _borderPen?.Dispose();
+        _borderPen = null;
+        _palette = null;
+    }
+
+    private void EnsureFonts(double scaleX, double scaleY, double badgeScale)
     {
         var sx = (float)scaleX;
-        var sy = (float)scaleY;
+        var sy = (float)(scaleY * badgeScale);
+        var borderScale = (float)(scaleX * badgeScale);
         if (_hintFont != null && _gridFont != null && _borderPen != null
-            && Math.Abs(_fontScaleX - sx) < 0.001f && Math.Abs(_fontScaleY - sy) < 0.001f)
+            && Math.Abs(_fontScaleX - sx) < 0.001f
+            && Math.Abs(_fontScaleY - sy) < 0.001f
+            && Math.Abs(_borderScale - borderScale) < 0.001f)
         {
             return;
         }
@@ -296,9 +337,10 @@ internal sealed class LayeredOverlay : IDisposable
         DisposeFonts();
         _hintFont = new Font("Segoe UI", 12f * sy, FontStyle.Bold, GraphicsUnit.Pixel);
         _gridFont = new Font("Segoe UI", 13f * sy, FontStyle.Bold, GraphicsUnit.Pixel);
-        _borderPen = new Pen(BadgeBorderColor, Math.Max(1f, sx));
+        _borderPen = new Pen(Color.FromArgb(_palette!.Value.Border), Math.Max(1f, borderScale));
         _fontScaleX = sx;
         _fontScaleY = sy;
+        _borderScale = borderScale;
     }
 
     private void DisposeFonts()
@@ -309,6 +351,9 @@ internal sealed class LayeredOverlay : IDisposable
         _gridFont = null;
         _borderPen?.Dispose();
         _borderPen = null;
+        _fontScaleX = 0;
+        _fontScaleY = 0;
+        _borderScale = 0;
     }
 
     private bool Upload(PixelRect windowBounds)
@@ -395,12 +440,13 @@ internal sealed class LayeredOverlay : IDisposable
         return new PixelRect(left, top, right - left, bottom - top);
     }
 
-    private static void DrawGridLines(
+    private void DrawGridLines(
         Graphics graphics,
         IReadOnlyList<GridCell> cells,
         PixelRect extent,
         PixelRect windowBounds,
-        double scaleX)
+        double scaleX,
+        double badgeScale)
     {
         var xs = new SortedSet<int>();
         var ys = new SortedSet<int>();
@@ -418,7 +464,9 @@ internal sealed class LayeredOverlay : IDisposable
         var bottom = extent.Bottom - windowBounds.Y;
         var state = graphics.Save();
         graphics.SetClip(new RectangleF(left, top, extent.Width, extent.Height));
-        using var pen = new Pen(Color.FromArgb(0x80, 255, 255, 255), Math.Max(1f, (float)scaleX));
+        using var pen = new Pen(
+            Color.FromArgb(_palette!.Value.GridLine),
+            Math.Max(1f, (float)(scaleX * badgeScale)));
         foreach (var x in xs)
         {
             var localX = x - windowBounds.X;
@@ -434,12 +482,13 @@ internal sealed class LayeredOverlay : IDisposable
         graphics.Restore(state);
     }
 
-    private static void DrawCrosshair(
+    private void DrawCrosshair(
         Graphics graphics,
         NudgeHud hud,
         PixelRect cellBounds,
         PixelRect windowBounds,
-        double scaleX)
+        double scaleX,
+        double badgeScale)
     {
         if (cellBounds.Width <= 0 || cellBounds.Height <= 0)
         {
@@ -452,13 +501,16 @@ internal sealed class LayeredOverlay : IDisposable
         var pointerY = hud.PointerY - windowBounds.Y;
         var state = graphics.Save();
         graphics.SetClip(new RectangleF(left, top, cellBounds.Width, cellBounds.Height));
-        using var pen = new Pen(BadgeBorderColor, Math.Max(1f, (float)scaleX));
+        // Border keeps the default gold crosshair and maps to window text under high contrast.
+        using var pen = new Pen(
+            Color.FromArgb(_palette!.Value.Border),
+            Math.Max(1f, (float)(scaleX * badgeScale)));
         graphics.DrawLine(pen, pointerX, top, pointerX, top + cellBounds.Height);
         graphics.DrawLine(pen, left, pointerY, left + cellBounds.Width, pointerY);
         graphics.Restore(state);
     }
 
-    private static void DrawBadge(
+    private void DrawBadge(
         Graphics graphics,
         OverlayBadge badge,
         PixelRect windowBounds,
@@ -466,14 +518,15 @@ internal sealed class LayeredOverlay : IDisposable
         Pen borderPen,
         StringFormat format,
         double scaleX,
-        double scaleY)
+        double scaleY,
+        double badgeScale)
     {
         var rect = new RectangleF(
             badge.PhysicalRect.X - windowBounds.X,
             badge.PhysicalRect.Y - windowBounds.Y,
             badge.PhysicalRect.Width,
             badge.PhysicalRect.Height);
-        var radius = Math.Max(2f, (float)(3.0 * Math.Min(scaleX, scaleY)));
+        var radius = Math.Max(2f, (float)(3.0 * Math.Min(scaleX, scaleY) * badgeScale));
 
         using var path = new GraphicsPath();
         var diameter = radius * 2f;
@@ -483,7 +536,7 @@ internal sealed class LayeredOverlay : IDisposable
         path.AddArc(rect.X, rect.Bottom - diameter, diameter, diameter, 90, 90);
         path.CloseFigure();
 
-        graphics.FillPath(BadgeBackground, path);
+        graphics.FillPath(_badgeBackground!, path);
         graphics.DrawPath(borderPen, path);
 
         var label = badge.Label;
@@ -493,17 +546,17 @@ internal sealed class LayeredOverlay : IDisposable
 
         if (prefixLength == 0)
         {
-            graphics.DrawString(label, font, BadgeText, new RectangleF(x, rect.Y, labelWidth + 2f, rect.Height), format);
+            graphics.DrawString(label, font, _badgeText!, new RectangleF(x, rect.Y, labelWidth + 2f, rect.Height), format);
             return;
         }
 
         var prefix = label[..prefixLength];
         var rest = label[prefixLength..];
         var prefixWidth = graphics.MeasureString(prefix, font, new PointF(0, 0), format).Width;
-        graphics.DrawString(prefix, font, BadgePrefix, new RectangleF(x, rect.Y, prefixWidth + 2f, rect.Height), format);
+        graphics.DrawString(prefix, font, _badgePrefix!, new RectangleF(x, rect.Y, prefixWidth + 2f, rect.Height), format);
         if (rest.Length > 0)
         {
-            graphics.DrawString(rest, font, BadgeText, new RectangleF(x + prefixWidth, rect.Y, labelWidth - prefixWidth + 2f, rect.Height), format);
+            graphics.DrawString(rest, font, _badgeText!, new RectangleF(x + prefixWidth, rect.Y, labelWidth - prefixWidth + 2f, rect.Height), format);
         }
     }
 
