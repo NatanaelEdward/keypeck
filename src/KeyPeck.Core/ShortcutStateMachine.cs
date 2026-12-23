@@ -111,7 +111,6 @@ public sealed class ShortcutStateMachine
 
         var modifiers = _modifiers.Current;
         var shift = (modifiers & ModifierKeys.Shift) != 0;
-        var altGr = (modifiers & ModifierKeys.AltGr) != 0;
         var ctrl = (modifiers & (ModifierKeys.Ctrl | ModifierKeys.AltGr)) != 0;
         var alt = (modifiers & (ModifierKeys.Alt | ModifierKeys.AltGr)) != 0;
         var win = (modifiers & ModifierKeys.Win) != 0;
@@ -129,12 +128,47 @@ public sealed class ShortcutStateMachine
 
         if (_pendingG)
         {
-            if (virtualKey == VirtualKeys.G && repeat)
+            if (virtualKey == VirtualKeys.G)
             {
-                return SuppressDecision;
-            }
+                var sameForeground = _pendingGForeground == context.ForegroundId;
+                if (!noModifiers)
+                {
+                    ClearPendingG();
+                    MarkPassed(virtualKey);
+                    if (sameForeground && !context.Paused)
+                    {
+                        return new ShortcutDecision(
+                            HookDisposition.PassThrough,
+                            ReplayKeys: new[] { VirtualKeys.G });
+                    }
+                }
+                else if (repeat)
+                {
+                    return SuppressDecision;
+                }
+                else if (sameForeground && !context.Paused)
+                {
+                    ClearPendingG();
+                    if (context.TypingGuardPass())
+                    {
+                        MarkPassed(virtualKey);
+                        return new ShortcutDecision(
+                            HookDisposition.PassThrough,
+                            ReplayKeys: new[] { VirtualKeys.G });
+                    }
 
-            if (!repeat && virtualKey == VirtualKeys.I && noModifiers)
+                    MarkSuppressed(virtualKey);
+                    StartPendingG(context);
+                    return new ShortcutDecision(
+                        HookDisposition.Suppress,
+                        ReplayKeys: new[] { VirtualKeys.G });
+                }
+                else
+                {
+                    ClearPendingG();
+                }
+            }
+            else if (!repeat && virtualKey == VirtualKeys.I && noModifiers)
             {
                 var sameForeground = _pendingGForeground == context.ForegroundId;
                 if (sameForeground && !context.Paused)
@@ -157,28 +191,12 @@ public sealed class ShortcutStateMachine
 
                 ClearPendingG();
             }
-            else if (virtualKey == VirtualKeys.G)
+            else if (repeat
+                && _suppressed[virtualKey]
+                && _pendingGForeground == context.ForegroundId
+                && !context.Paused)
             {
-                var sameForeground = _pendingGForeground == context.ForegroundId;
-                if (sameForeground && !context.Paused)
-                {
-                    ClearPendingG();
-                    if (context.TypingGuardPass())
-                    {
-                        MarkPassed(virtualKey);
-                        return new ShortcutDecision(
-                            HookDisposition.PassThrough,
-                            ReplayKeys: new[] { VirtualKeys.G });
-                    }
-
-                    MarkSuppressed(virtualKey);
-                    StartPendingG(context);
-                    return new ShortcutDecision(
-                        HookDisposition.Suppress,
-                        ReplayKeys: new[] { VirtualKeys.G });
-                }
-
-                ClearPendingG();
+                // A held, already-suppressed key repeating is not a new command for pending g.
             }
             else
             {
@@ -279,11 +297,6 @@ public sealed class ShortcutStateMachine
 
         switch (trigger)
         {
-            case TriggerAction.PauseToggle:
-                ClearPendingG();
-                MarkSuppressed(virtualKey);
-                _latchedVk = virtualKey;
-                return new ShortcutDecision(HookDisposition.Suppress, ShortcutAction.PauseToggle);
             case TriggerAction.AltSemicolon:
                 MarkSuppressed(virtualKey);
                 _latchedVk = virtualKey;
