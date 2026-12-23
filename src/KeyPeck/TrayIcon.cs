@@ -13,6 +13,7 @@ internal sealed class TrayIcon : IDisposable
     private const uint CmdSettings = 3;
     private const uint CmdHelp = 4;
     private const uint CmdQuit = 5;
+    private const uint CmdSkipApp = 6;
 
     private readonly IntPtr _owner;
     private IntPtr _iconLarge;
@@ -31,6 +32,8 @@ internal sealed class TrayIcon : IDisposable
     public event Action? PauseToggled;
 
     public event Action<bool>? SkipBrowsersToggled;
+
+    public event Action? SkipCurrentAppRequested;
 
     public event Action? SettingsRequested;
 
@@ -70,6 +73,16 @@ internal sealed class TrayIcon : IDisposable
 
     public void ShowWarning(string title, string text)
     {
+        ShowBalloon(title, text, NativeMethods.NIIF_WARNING);
+    }
+
+    public void ShowInfo(string title, string text)
+    {
+        ShowBalloon(title, text, NativeMethods.NIIF_INFO);
+    }
+
+    private void ShowBalloon(string title, string text, uint infoFlags)
+    {
         if (!_added)
         {
             return;
@@ -78,10 +91,10 @@ internal sealed class TrayIcon : IDisposable
         var data = CreateData(NativeMethods.NIF_INFO);
         data.szInfoTitle = Truncate(title, 63);
         data.szInfo = Truncate(text, 255);
-        data.dwInfoFlags = NativeMethods.NIIF_WARNING;
+        data.dwInfoFlags = infoFlags;
         if (!NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_MODIFY, ref data))
         {
-            DebugLog.Write($"ShowWarning balloon failed error={Marshal.GetLastWin32Error()}");
+            DebugLog.Write($"ShowBalloon failed flags={infoFlags} error={Marshal.GetLastWin32Error()}");
         }
     }
 
@@ -180,6 +193,7 @@ internal sealed class TrayIcon : IDisposable
                 NativeMethods.MF_STRING | (_skipBrowsers ? NativeMethods.MF_CHECKED : 0),
                 new UIntPtr(CmdSkipBrowsers),
                 "Skip web browsers");
+            NativeMethods.AppendMenuW(menu, NativeMethods.MF_STRING, new UIntPtr(CmdSkipApp), "Skip this app");
             NativeMethods.AppendMenuW(menu, NativeMethods.MF_SEPARATOR, UIntPtr.Zero, null);
             NativeMethods.AppendMenuW(menu, NativeMethods.MF_STRING, new UIntPtr(CmdSettings), "Settings...");
             NativeMethods.AppendMenuW(menu, NativeMethods.MF_STRING, new UIntPtr(CmdHelp), "How to use");
@@ -213,6 +227,9 @@ internal sealed class TrayIcon : IDisposable
                 var newValue = !_skipBrowsers;
                 SetSkipBrowsers(newValue);
                 SkipBrowsersToggled?.Invoke(newValue);
+                break;
+            case CmdSkipApp:
+                SkipCurrentAppRequested?.Invoke();
                 break;
             case CmdSettings:
                 SettingsRequested?.Invoke();

@@ -21,6 +21,8 @@ internal sealed class KeyboardHook : IDisposable
 
     private static readonly ShortcutContext ResyncContext = new();
     private static readonly int[] PendingGReplay = { VirtualKeys.G };
+    private static readonly ContextDecision AllowAllContextDecision =
+        new(ContextAction.AllowAll, ContextReason.None, true);
 
     private static KeyboardHook? _current;
     private readonly NativeMethods.LowLevelKeyboardProc _proc;
@@ -32,6 +34,7 @@ internal sealed class KeyboardHook : IDisposable
     private Thread? _thread;
     private uint _threadId;
     private UIntPtr _pendingGTimerId;
+    private volatile Keymap _fallbackKeymap = Keymap.UsDefault;
     private bool _escapeDown;
     private bool _failureRaised;
     private volatile bool _hookInstalled;
@@ -58,6 +61,12 @@ internal sealed class KeyboardHook : IDisposable
     public Func<bool>? ShiftFEnabled { get; set; }
 
     public Func<bool>? AltSemicolonEnabled { get; set; }
+
+    public Func<bool, ContextDecision>? GetContextDecision { get; set; }
+
+    public Func<Keymap?>? GetKeymap { get; set; }
+
+    public Func<AppSettings>? GetSettings { get; set; }
 
     public bool IsInstalled => _hookInstalled;
 
@@ -88,6 +97,13 @@ internal sealed class KeyboardHook : IDisposable
     public event Action? CancelRequested;
 
     public event Action<int, bool, bool>? OverlayKeyDown;
+
+    public event Action<ContextReason>? ContextBlocked;
+
+    public void SetFallbackKeymap(Keymap keymap)
+    {
+        _fallbackKeymap = keymap;
+    }
 
     public void Start()
     {
@@ -348,6 +364,13 @@ internal sealed class KeyboardHook : IDisposable
         _context.AltTriggerEnabled = AltSemicolonEnabled?.Invoke() ?? true;
         _context.TypingGuardPass = ShouldPassShortcutKeys ?? DefaultGuardPass;
         _context.UnconditionalPass = ShouldPassUnconditionalShortcut ?? DefaultGuardPass;
+        _context.Keymap = GetKeymap?.Invoke() ?? _fallbackKeymap;
+        var settings = GetSettings?.Invoke();
+        _context.ScrollKeysEnabled = settings?.EnableScrollKeys ?? true;
+        _context.CenterScrollEnabled = settings?.EnableCenterScrollKeys ?? true;
+        _context.NavigationKeysEnabled = settings?.EnableNavigationKeys ?? true;
+        _context.FocusInputEnabled = settings?.EnableFocusInput ?? true;
+        _context.ContextDecision = GetContextDecision?.Invoke(_context.Paused) ?? AllowAllContextDecision;
         return _context;
     }
 
@@ -418,6 +441,21 @@ internal sealed class KeyboardHook : IDisposable
             case ShortcutAction.OverlayKey:
                 RaiseOverlayKey(decision);
                 break;
+
+            case ShortcutAction.ContextBlocked:
+                RaiseContextBlocked(decision.BlockedReason);
+                break;
+        }
+    }
+
+    private void RaiseContextBlocked(ContextReason reason)
+    {
+        try
+        {
+            ContextBlocked?.Invoke(reason);
+        }
+        catch
+        {
         }
     }
 

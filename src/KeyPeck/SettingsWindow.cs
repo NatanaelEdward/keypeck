@@ -36,6 +36,7 @@ internal static class SettingsWindow
     private static IntPtr _font;
     private static Action? _onClosed;
     private static Func<AppSettings, bool>? _onSave;
+    private static AppSettings? _current;
     private static double _scale = 1.0;
 
     public static IntPtr Handle => _hwnd;
@@ -50,6 +51,7 @@ internal static class SettingsWindow
 
         _onSave = onSave;
         _onClosed = onClosed;
+        _current = current.Clone();
         var dpi = NativeMethods.GetDpiForSystem();
         _scale = dpi / 96.0;
         EnsureClassRegistered();
@@ -241,6 +243,7 @@ internal static class SettingsWindow
                 _extraBox = IntPtr.Zero;
                 _validation = IntPtr.Zero;
                 _onSave = null;
+                _current = null;
                 var closed = _onClosed;
                 _onClosed = null;
                 closed?.Invoke();
@@ -259,24 +262,21 @@ internal static class SettingsWindow
     {
         var shiftF = GetCheck(_shiftFCheck);
         var altSemicolon = GetCheck(_altSemicolonCheck);
-        if (!shiftF && !altSemicolon)
-        {
-            NativeMethods.SetWindowTextW(_validation, "Enable at least one trigger (Shift+F or Alt+;).");
-            return;
-        }
-
         var length = NativeMethods.GetWindowTextLengthW(_extraBox);
         var builder = new StringBuilder(Math.Max(0, length) + 2);
         NativeMethods.GetWindowTextW(_extraBox, builder, builder.Capacity);
         var lines = builder.ToString().Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
 
-        var updated = new AppSettings
+        var updated = _current?.Clone() ?? new AppSettings();
+        updated.UseShiftF = shiftF;
+        updated.UseAltSemicolon = altSemicolon;
+        updated.SkipBrowsers = GetCheck(_skipBrowsersCheck);
+        updated.ExtraSkippedProcesses = AppSettings.NormalizeProcesses(lines);
+        if (!updated.HasEnabledTrigger)
         {
-            UseShiftF = shiftF,
-            UseAltSemicolon = altSemicolon,
-            SkipBrowsers = GetCheck(_skipBrowsersCheck),
-            ExtraSkippedProcesses = AppSettings.NormalizeProcesses(lines),
-        };
+            NativeMethods.SetWindowTextW(_validation, "Enable at least one trigger (Shift+F or Alt+;).");
+            return;
+        }
 
         if (_onSave?.Invoke(updated) == false)
         {

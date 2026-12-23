@@ -152,6 +152,8 @@ internal sealed class TypingGuard : IDisposable
         }
     }
 
+    public Keymap? Keymap => _monitor.Snapshot?.Keymap;
+
     public bool ShouldPassShortcut()
     {
         var foreground = NativeMethods.GetForegroundWindow();
@@ -427,7 +429,8 @@ internal sealed class TypingGuard : IDisposable
         long Hkl = 0,
         uint HostedThreadId = 0,
         long HostedHkl = 0,
-        ContextInput? Context = null);
+        ContextInput? Context = null,
+        Keymap? Keymap = null);
 
     // One warm worker keeps a UI Automation client and publishes an immutable
     // snapshot of the foreground/focus state. WinEvent focus changes wake it;
@@ -795,7 +798,8 @@ internal sealed class TypingGuard : IDisposable
                         true,
                         false,
                         FocusKind.Unknown,
-                        Context: CreateContext(settings));
+                        Context: CreateContext(settings),
+                        Keymap: CreateKeymap(settings, WindowsKeyboardLayout.UsFallback));
                 }
 
                 var threadId = NativeMethods.GetWindowThreadProcessId(foreground, out var framePid);
@@ -810,7 +814,10 @@ internal sealed class TypingGuard : IDisposable
                         true,
                         false,
                         FocusKind.Unknown,
-                        Context: CreateContext(settings));
+                        Context: CreateContext(settings),
+                        Keymap: CreateKeymap(
+                            settings,
+                            threadId != 0 ? WindowsKeyboardLayout.ForThread(threadId) : WindowsKeyboardLayout.UsFallback));
                 }
 
                 var focusHwnd = GetFocusHwnd(threadId);
@@ -826,6 +833,8 @@ internal sealed class TypingGuard : IDisposable
                 var elevatedAboveSelf = ProcessResolver.IsElevatedAboveSelf(framePidInt);
                 var hkl = foregroundHkl.ToInt64();
                 var hostedHklValue = hostedHkl.ToInt64();
+                var layout = WindowsKeyboardLayout.ForHkl(hostedHkl != IntPtr.Zero ? hostedHkl : foregroundHkl);
+                var keymap = CreateKeymap(settings, layout);
                 var processName = ProcessNames.GetName(appPid);
                 var appMode = settings.GetExplicitAppMode(processName);
                 var windowClass = NativeMethods.GetClassName(foreground);
@@ -865,7 +874,8 @@ internal sealed class TypingGuard : IDisposable
                         hkl,
                         hostedThreadId,
                         hostedHklValue,
-                        context);
+                        context,
+                        keymap);
                 }
 
                 var legacyClass = GetLegacyFocusClass(focusHwnd);
@@ -890,7 +900,8 @@ internal sealed class TypingGuard : IDisposable
                         hkl,
                         hostedThreadId,
                         hostedHklValue,
-                        context);
+                        context,
+                        keymap);
                 }
 
                 var kind = FocusKind.Unknown;
@@ -961,7 +972,20 @@ internal sealed class TypingGuard : IDisposable
                     hkl,
                     hostedThreadId,
                     hostedHklValue,
-                    context);
+                    context,
+                    keymap);
+            }
+
+            private static Keymap? CreateKeymap(AppSettings settings, IKeyboardLayout layout)
+            {
+                try
+                {
+                    return new Keymap(settings, layout, WindowsKeyboardLayout.UsFallback);
+                }
+                catch
+                {
+                    return null;
+                }
             }
 
             private static ContextInput CreateContext(

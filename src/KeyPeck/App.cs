@@ -8,6 +8,7 @@ internal sealed class App : IDisposable
 {
     public const uint WmShowSettings = NativeMethods.WM_APP + 3;
     private const string HiddenClassName = "KeyPeckHidden";
+    private const long ContextBlockedNoticeThrottleMs = 2000;
     private static readonly NativeMethods.WndProc WindowProcDelegate = HiddenWndProc;
     private static App? _instance;
     private static bool _classRegistered;
@@ -16,7 +17,8 @@ internal sealed class App : IDisposable
     private IntPtr _hwnd;
     private uint _taskbarCreatedMessage;
     private SettingsStore _settingsStore = null!;
-    private AppSettings _settings = new();
+    private volatile AppSettings _settings = new();
+    private Keymap _fallbackKeymap = Keymap.UsDefault;
     private TrayIcon? _tray;
     private KeyboardHook? _hook;
     private HintController? _controller;
@@ -27,6 +29,8 @@ internal sealed class App : IDisposable
     private bool _settingsReadOnly;
     private bool _shuttingDown;
     private bool _sessionNotificationRegistered;
+    private ContextReason _lastBlockedNoticeReason;
+    private long _lastBlockedNoticeTicks;
 
     public int Run(bool openSettings = false)
     {
@@ -61,17 +65,18 @@ internal sealed class App : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            _settings = new AppSettings();
+            _settings = new AppSettings { Profile = UserProfile.Safe };
             _settingsReadOnly = true;
-            DebugLog.Write($"Settings load failed; running with defaults read-only: {ex.GetType().Name}: {ex.Message}");
+            DebugLog.Write($"Settings load failed; running with Safe defaults read-only: {ex.GetType().Name}: {ex.Message}");
         }
 
+        _fallbackKeymap = CreateFallbackKeymap(_settings);
         _typingGuard = new TypingGuard(() => _settings);
         var scanner = new UiaScanner(() => _settings);
         var executor = new ActionExecutor();
         _overlays = new OverlayManager();
         _mouseHook = new MouseHook();
-        _controller = new HintController(_dispatcher, _hwnd, scanner, executor, _overlays, _mouseHook);
+        _controller = new HintController(_dispatcher, _hwnd, scanner, executor, _overlays, _mouseHook, () => _settings);
 
         _hook = new KeyboardHook
         {
@@ -82,12 +87,17 @@ internal sealed class App : IDisposable
             EscapePressed = _typingGuard.HandleEscape,
             ShiftFEnabled = () => _settings.UseShiftF,
             AltSemicolonEnabled = () => _settings.UseAltSemicolon,
+            GetContextDecision = paused => _typingGuard.GetContextDecision(paused),
+            GetKeymap = () => _typingGuard.Keymap,
+            GetSettings = () => _settings,
         };
+        _hook.SetFallbackKeymap(_fallbackKeymap);
         _hook.ShiftFTriggered += () => _controller?.RequestHintMode();
         _hook.AltSemicolonTriggered += () => _controller?.RequestHintMode();
         _hook.PauseHotkeyTriggered += () => _dispatcher.Post(TogglePause);
         _hook.CancelRequested += () => _controller?.RequestCancel();
         _hook.OverlayKeyDown += (vk, shift, alt) => _controller?.HandleHookKey(vk, shift, alt);
+        _hook.ContextBlocked += reason => _dispatcher.Post(() => ShowContextBlocked(reason));
         _hook.HookFailed += OnHookFailed;
         _controller.ForegroundChanged = () => _hook?.ResetInputState();
         _typingGuard.ForegroundChanged = () => _hook?.ResetInputState();
@@ -103,6 +113,7 @@ internal sealed class App : IDisposable
         _tray.SetSkipBrowsers(_settings.SkipBrowsers);
         _tray.PauseToggled += TogglePause;
         _tray.SkipBrowsersToggled += OnSkipBrowsersToggled;
+        _tray.SkipCurrentAppRequested += OnSkipCurrentApp;
         _tray.SettingsRequested += OpenSettings;
         _tray.HelpRequested += ShowHelp;
         _tray.QuitRequested += () => NativeMethods.PostQuitMessage(0);
@@ -298,16 +309,58 @@ internal sealed class App : IDisposable
 
     private void OnSkipBrowsersToggled(bool skipBrowsers)
     {
-        var previous = _settings.SkipBrowsers;
-        _settings.SkipBrowsers = skipBrowsers;
-        if (!SaveSettings(_settings))
+        if (_settings.SkipBrowsers == skipBrowsers)
         {
-            _settings.SkipBrowsers = previous;
-            _tray?.SetSkipBrowsers(previous);
             return;
         }
 
-        _typingGuard?.Refresh();
+        var updated = _settings.Clone();
+        updated.SkipBrowsers = skipBrowsers;
+        if (!SaveSettings(updated))
+        {
+            _tray?.SetSkipBrowsers(_settings.SkipBrowsers);
+            return;
+        }
+
+        ApplySettings(updated);
+    }
+
+    private void OnSkipCurrentApp()
+    {
+        var foreground = NativeMethods.GetForegroundWindow();
+        if (foreground == IntPtr.Zero)
+        {
+            return;
+        }
+
+        NativeMethods.GetWindowThreadProcessId(foreground, out var framePid);
+        if (framePid == 0 || framePid == Environment.ProcessId)
+        {
+            return;
+        }
+
+        var appPid = ProcessResolver.ResolveAppProcessId(foreground, (int)framePid);
+        if (appPid <= 0 || appPid == Environment.ProcessId)
+        {
+            return;
+        }
+
+        var processName = ProcessNames.GetName(appPid);
+        if (processName.Length == 0)
+        {
+            DebugLog.Write($"Skip this app ignored: unknown process pid={appPid} framePid={framePid}");
+            return;
+        }
+
+        var updated = _settings.Clone();
+        updated.SetAppMode(processName, AppMode.Skip);
+        if (!SaveSettings(updated))
+        {
+            return;
+        }
+
+        ApplySettings(updated);
+        _tray?.ShowInfo("KeyPeck", $"KeyPeck skipped {processName}");
     }
 
     private void OpenSettings()
@@ -322,12 +375,54 @@ internal sealed class App : IDisposable
                     return false;
                 }
 
-                _settings = updated;
+                ApplySettings(updated);
                 _tray?.SetSkipBrowsers(updated.SkipBrowsers);
-                _typingGuard?.Refresh();
                 return true;
             },
             static () => { });
+    }
+
+    private static Keymap CreateFallbackKeymap(AppSettings settings) =>
+        new(settings, UsKeyboardLayout.Instance, UsKeyboardLayout.Instance);
+
+    private void ApplySettings(AppSettings settings)
+    {
+        _settings = settings;
+        _fallbackKeymap = CreateFallbackKeymap(settings);
+        _hook?.SetFallbackKeymap(_fallbackKeymap);
+        _typingGuard?.Refresh();
+    }
+
+    private void ShowContextBlocked(ContextReason reason)
+    {
+        if (_shuttingDown)
+        {
+            return;
+        }
+
+        var message = reason switch
+        {
+            ContextReason.PerAppSkip => "KeyPeck is skipped for this app",
+            ContextReason.Elevated => "This window is elevated; KeyPeck can't act here",
+            ContextReason.Fullscreen => "KeyPeck is paused for a fullscreen app",
+            ContextReason.ScreenReader => "KeyPeck auto-paused for screen reader",
+            _ => null,
+        };
+        if (message == null)
+        {
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        if (reason == _lastBlockedNoticeReason
+            && now - _lastBlockedNoticeTicks < ContextBlockedNoticeThrottleMs)
+        {
+            return;
+        }
+
+        _lastBlockedNoticeReason = reason;
+        _lastBlockedNoticeTicks = now;
+        _tray?.ShowWarning("KeyPeck", message);
     }
 
     private bool SaveSettings(AppSettings settings)

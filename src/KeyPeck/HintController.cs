@@ -15,11 +15,13 @@ internal sealed class HintController : IDisposable
     private readonly ActionExecutor _executor;
     private readonly OverlayManager _overlays;
     private readonly MouseHook _mouseHook;
+    private readonly Func<AppSettings> _getSettings;
     private readonly HintSessionState _session = new();
 
     private int _startPending;
     private volatile bool _paused;
     private IntPtr _foregroundHwnd;
+    private Keymap _sessionKeymap = Keymap.UsDefault;
     private MonitorInfo? _activeMonitor;
     private CancellationTokenSource? _scanCts;
     private IReadOnlyList<HintTarget> _targets = Array.Empty<HintTarget>();
@@ -36,7 +38,8 @@ internal sealed class HintController : IDisposable
         UiaScanner scanner,
         ActionExecutor executor,
         OverlayManager overlays,
-        MouseHook mouseHook)
+        MouseHook mouseHook,
+        Func<AppSettings> getSettings)
     {
         _dispatcher = dispatcher;
         _timerWindow = timerWindow;
@@ -44,6 +47,7 @@ internal sealed class HintController : IDisposable
         _executor = executor;
         _overlays = overlays;
         _mouseHook = mouseHook;
+        _getSettings = getSettings;
         _mouseHook.CancelRequested = () => _dispatcher.Post(Cancel);
     }
 
@@ -186,6 +190,10 @@ internal sealed class HintController : IDisposable
                 return;
             }
 
+            _sessionKeymap = new Keymap(
+                _getSettings(),
+                WindowsKeyboardLayout.ForWindow(foregroundHwnd),
+                UsKeyboardLayout.Instance);
             var generation = _session.TryStart();
             if (generation == 0)
             {
@@ -411,7 +419,7 @@ internal sealed class HintController : IDisposable
         switch (phase)
         {
             case HintPhase.Scanning:
-                if (vk == NativeMethods.VK_OEM_1)
+                if (_sessionKeymap.MatchesGridKey(vk, ModifiersFromShiftAlt(shift, alt)))
                 {
                     _scanCts?.Cancel();
                     EnterGrid(_session.Generation);
@@ -432,6 +440,10 @@ internal sealed class HintController : IDisposable
                 break;
         }
     }
+
+    private static ModifierKeys ModifiersFromShiftAlt(bool shift, bool alt) =>
+        (shift ? ModifierKeys.Shift : ModifierKeys.None)
+        | (alt ? ModifierKeys.Alt : ModifierKeys.None);
 
     private void ProcessHintsKey(int vk, bool shift, bool alt)
     {
@@ -455,18 +467,18 @@ internal sealed class HintController : IDisposable
             return;
         }
 
-        if (vk == NativeMethods.VK_OEM_1)
+        if (_sessionKeymap.MatchesGridKey(vk, ModifiersFromShiftAlt(shift, alt)))
         {
             EnterGrid(_session.Generation);
             return;
         }
 
-        if (vk is < 0x41 or > 0x5A)
+        if (!_sessionKeymap.TryGetLabelCharacter(vk, out var label))
         {
             return;
         }
 
-        switch (_matcher.Type((char)vk))
+        switch (_matcher.Type(char.ToUpperInvariant(label)))
         {
             case HintKeyResult.Ignored:
                 return;
@@ -533,12 +545,12 @@ internal sealed class HintController : IDisposable
             return;
         }
 
-        if (vk is < 0x41 or > 0x5A)
+        if (!_sessionKeymap.TryGetLabelCharacter(vk, out var label))
         {
             return;
         }
 
-        switch (_gridMatcher.Type((char)vk))
+        switch (_gridMatcher.Type(char.ToUpperInvariant(label)))
         {
             case HintKeyResult.Ignored:
                 return;
@@ -649,20 +661,12 @@ internal sealed class HintController : IDisposable
             return;
         }
 
-        var direction = vk switch
-        {
-            NativeMethods.VK_LEFT or 0x48 => NudgeDirection.Left,
-            NativeMethods.VK_RIGHT or 0x4C => NudgeDirection.Right,
-            NativeMethods.VK_UP or 0x4B => NudgeDirection.Up,
-            NativeMethods.VK_DOWN or 0x4A => NudgeDirection.Down,
-            _ => (NudgeDirection?)null,
-        };
-        if (direction == null)
+        if (!_sessionKeymap.MatchesNudgeKey(vk, ModifiersFromShiftAlt(shift, alt), out var direction))
         {
             return;
         }
 
-        (_nudgeX, _nudgeY) = PointerNudge.Move(_nudgeX, _nudgeY, direction.Value, shift, alt, _activeMonitor.Bounds);
+        (_nudgeX, _nudgeY) = PointerNudge.Move(_nudgeX, _nudgeY, direction, shift, alt, _activeMonitor.Bounds);
         NativeMethods.SetCursorPos(_nudgeX, _nudgeY);
     }
 
@@ -715,6 +719,7 @@ internal sealed class HintController : IDisposable
         _overlays.HideAll();
         _activeMonitor = null;
         _foregroundHwnd = IntPtr.Zero;
+        _sessionKeymap = Keymap.UsDefault;
         _targets = Array.Empty<HintTarget>();
         _labels = Array.Empty<string>();
         _matcher = null;

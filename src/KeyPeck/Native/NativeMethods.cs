@@ -17,6 +17,7 @@ internal static partial class NativeMethods
     public const uint NOTIFY_FOR_THIS_SESSION = 0;
 
     public const uint NIF_INFO = 0x10;
+    public const uint NIIF_INFO = 0x1;
     public const uint NIIF_WARNING = 0x2;
 
     public const int WM_LBUTTONDOWN = 0x0201;
@@ -197,7 +198,9 @@ internal static partial class NativeMethods
         public uint dwFlags;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
+    // Windows 11 build 26300 may write more than the documented 24 bytes for
+    // FILTERKEYS; pad so probing sizes cannot overrun. cbSize stays 24.
+    [StructLayout(LayoutKind.Sequential, Size = 64)]
     public struct FILTERKEYS
     {
         public uint cbSize;
@@ -303,6 +306,12 @@ internal static partial class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetKeyboardLayout(uint idThread);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern short VkKeyScanExW(char ch, IntPtr dwhkl);
+
+    [DllImport("user32.dll")]
+    public static extern uint MapVirtualKeyExW(uint uCode, uint uMapType, IntPtr dwhkl);
 
     [DllImport("imm32.dll", CharSet = CharSet.Unicode)]
     public static extern int ImmGetIMEFileNameW(IntPtr hkl, StringBuilder lpszFileName, int uBufLen);
@@ -512,7 +521,7 @@ internal static partial class NativeMethods
                 return true;
             }
 
-            var filter = new FILTERKEYS { cbSize = (uint)Marshal.SizeOf<FILTERKEYS>() };
+            var filter = new FILTERKEYS { cbSize = 24 };
             return SystemParametersInfoW(SPI_GETFILTERKEYS, 0, ref filter, 0)
                 && (filter.dwFlags & FKF_FILTERKEYSON) != 0;
         }
