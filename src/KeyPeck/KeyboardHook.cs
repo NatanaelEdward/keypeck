@@ -8,6 +8,7 @@ internal sealed class KeyboardHook : IDisposable
 {
     private const uint WmResetInputState = NativeMethods.WM_APP + 20;
     private const uint WmClearPendingG = NativeMethods.WM_APP + 21;
+    private const uint WmReinstall = NativeMethods.WM_APP + 22;
     private const uint PendingGCheckMs = 50;
 
     private static readonly int[] ModifierKeysToResync =
@@ -31,7 +32,9 @@ internal sealed class KeyboardHook : IDisposable
     private uint _threadId;
     private UIntPtr _pendingGTimerId;
     private bool _escapeDown;
+    private bool _failureRaised;
     private volatile bool _hookInstalled;
+    private volatile bool _installFailed;
     private volatile bool _disposed;
 
     public KeyboardHook()
@@ -55,7 +58,13 @@ internal sealed class KeyboardHook : IDisposable
 
     public Func<bool>? AltSemicolonEnabled { get; set; }
 
-    public bool HookInstalled => _hookInstalled;
+    public bool IsInstalled => _hookInstalled;
+
+    public bool HookInstalled => IsInstalled;
+
+    public bool LastInstallFailed => _installFailed;
+
+    public event Action? HookFailed;
 
     public event Action? ShiftFTriggered;
 
@@ -133,17 +142,20 @@ internal sealed class KeyboardHook : IDisposable
         }
     }
 
+    public void Reinstall()
+    {
+        var threadId = Volatile.Read(ref _threadId);
+        if (threadId != 0 && !_disposed)
+        {
+            NativeMethods.PostThreadMessageW(threadId, WmReinstall, IntPtr.Zero, IntPtr.Zero);
+        }
+    }
+
     private void ThreadMain()
     {
         _current = this;
         Volatile.Write(ref _threadId, NativeMethods.GetCurrentThreadId());
-        _hook = NativeMethods.SetWindowsHookExW(
-            NativeMethods.WH_KEYBOARD_LL,
-            Marshal.GetFunctionPointerForDelegate(_proc),
-            NativeMethods.GetModuleHandleW(null),
-            0);
-        _hookInstalled = _hook != IntPtr.Zero;
-        DebugLog.Write($"KeyboardHook installed handle={_hook} error={Marshal.GetLastWin32Error()}");
+        InstallOnThread(reinstall: false);
         try
         {
             _ready.Set();
@@ -166,6 +178,12 @@ internal sealed class KeyboardHook : IDisposable
                 continue;
             }
 
+            if (message.message == WmReinstall)
+            {
+                InstallOnThread(reinstall: true);
+                continue;
+            }
+
             if (message.message == NativeMethods.WM_TIMER
                 && message.hwnd == IntPtr.Zero
                 && _pendingGTimerId != UIntPtr.Zero
@@ -181,15 +199,54 @@ internal sealed class KeyboardHook : IDisposable
 
         KillPendingGTimer();
         _hookInstalled = false;
-        if (_hook != IntPtr.Zero)
-        {
-            NativeMethods.UnhookWindowsHookEx(_hook);
-            _hook = IntPtr.Zero;
-        }
+        UnhookOnThread();
 
         if (ReferenceEquals(_current, this))
         {
             _current = null;
+        }
+    }
+
+    private void InstallOnThread(bool reinstall)
+    {
+        UnhookOnThread();
+        _hook = NativeMethods.SetWindowsHookExW(
+            NativeMethods.WH_KEYBOARD_LL,
+            Marshal.GetFunctionPointerForDelegate(_proc),
+            NativeMethods.GetModuleHandleW(null),
+            0);
+        var error = _hook == IntPtr.Zero ? Marshal.GetLastWin32Error() : 0;
+        var installed = _hook != IntPtr.Zero;
+        _hookInstalled = installed;
+        _installFailed = !installed;
+        DebugLog.Write($"KeyboardHook {(reinstall ? "reinstall" : "install")} ok={installed} handle={_hook} error={error}");
+        if (installed)
+        {
+            _failureRaised = false;
+            return;
+        }
+
+        if (_failureRaised)
+        {
+            return;
+        }
+
+        _failureRaised = true;
+        try
+        {
+            HookFailed?.Invoke();
+        }
+        catch
+        {
+        }
+    }
+
+    private void UnhookOnThread()
+    {
+        if (_hook != IntPtr.Zero)
+        {
+            NativeMethods.UnhookWindowsHookEx(_hook);
+            _hook = IntPtr.Zero;
         }
     }
 

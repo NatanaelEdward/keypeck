@@ -68,6 +68,23 @@ internal sealed class TrayIcon : IDisposable
         _skipBrowsers = skip;
     }
 
+    public void ShowWarning(string title, string text)
+    {
+        if (!_added)
+        {
+            return;
+        }
+
+        var data = CreateData(NativeMethods.NIF_INFO);
+        data.szInfoTitle = Truncate(title, 63);
+        data.szInfo = Truncate(text, 255);
+        data.dwInfoFlags = NativeMethods.NIIF_WARNING;
+        NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_MODIFY, ref data);
+    }
+
+    private static string Truncate(string value, int maxLength) =>
+        value.Length <= maxLength ? value : value[..maxLength];
+
     public void Dispose()
     {
         if (_added)

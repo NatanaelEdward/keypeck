@@ -24,6 +24,7 @@ internal sealed class App : IDisposable
     private MouseHook? _mouseHook;
     private TypingGuard? _typingGuard;
     private bool _paused;
+    private bool _shuttingDown;
 
     public int Run(bool openSettings = false)
     {
@@ -73,6 +74,7 @@ internal sealed class App : IDisposable
         _hook.PauseHotkeyTriggered += () => _dispatcher.Post(TogglePause);
         _hook.CancelRequested += () => _controller?.RequestCancel();
         _hook.OverlayKeyDown += (vk, shift, alt) => _controller?.HandleHookKey(vk, shift, alt);
+        _hook.HookFailed += OnHookFailed;
         _controller.ForegroundChanged = () => _hook?.ResetInputState();
         _typingGuard.ForegroundChanged = () => _hook?.ResetInputState();
         _hook.ScrollDown += () => _controller?.RequestScroll(true);
@@ -116,6 +118,12 @@ internal sealed class App : IDisposable
 
     public void Dispose()
     {
+        if (_shuttingDown)
+        {
+            return;
+        }
+
+        _shuttingDown = true;
         _hook?.Dispose();
         _hook = null;
         _typingGuard?.Dispose();
@@ -138,6 +146,8 @@ internal sealed class App : IDisposable
         {
             _instance = null;
         }
+
+        DebugLog.Shutdown();
     }
 
     private static void EnsureClassRegistered()
@@ -195,6 +205,17 @@ internal sealed class App : IDisposable
                 return IntPtr.Zero;
             }
 
+            if (!app._shuttingDown
+                && ((msg == NativeMethods.WM_WTSSESSION_CHANGE
+                        && wParam.ToInt64() == NativeMethods.WTS_SESSION_UNLOCK)
+                    || (msg == NativeMethods.WM_POWERBROADCAST
+                        && wParam.ToInt64() == NativeMethods.PBT_APMRESUMEAUTOMATIC)
+                    || msg == NativeMethods.WM_DISPLAYCHANGE))
+            {
+                app.OnResumed(msg);
+                return IntPtr.Zero;
+            }
+
             if (msg == NativeMethods.WM_CLOSE)
             {
                 NativeMethods.DestroyWindow(hWnd);
@@ -209,6 +230,32 @@ internal sealed class App : IDisposable
         }
 
         return NativeMethods.DefWindowProcW(hWnd, msg, wParam, lParam);
+    }
+
+    private void OnResumed(uint message)
+    {
+        DebugLog.Write($"Resumed from lifecycle message=0x{message:X}; reinstalling hook");
+        _hook?.Reinstall();
+        _hook?.ResetInputState();
+        _typingGuard?.Refresh();
+    }
+
+    private void OnHookFailed()
+    {
+        _dispatcher.Post(ShowHookWarning);
+    }
+
+    private void ShowHookWarning()
+    {
+        if (_shuttingDown)
+        {
+            return;
+        }
+
+        DebugLog.Write("Keyboard hook unavailable; showing tray warning");
+        _tray?.ShowWarning(
+            "KeyPeck",
+            "Keyboard hook could not be installed. KeyPeck shortcuts are unavailable until it recovers.");
     }
 
     private void TogglePause()

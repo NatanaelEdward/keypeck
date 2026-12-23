@@ -9,14 +9,14 @@ internal sealed class MouseHook : IDisposable
 {
     private const uint WmInstall = NativeMethods.WM_APP + 10;
     private const uint WmUninstall = NativeMethods.WM_APP + 11;
-    private static MouseHook? _current;
+    private static volatile MouseHook? _current;
     private readonly NativeMethods.LowLevelMouseProc _proc;
     private readonly ManualResetEventSlim _threadReady = new(false);
     private readonly ManualResetEventSlim _opDone = new(false);
     private Thread? _thread;
     private uint _threadId;
     private IntPtr _hook;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public MouseHook()
     {
@@ -33,24 +33,38 @@ internal sealed class MouseHook : IDisposable
         }
 
         EnsureThread();
-        if (_threadId == 0)
+        var threadId = Volatile.Read(ref _threadId);
+        if (_disposed || threadId == 0)
         {
             return;
         }
 
-        _current = this;
-        _opDone.Reset();
-        NativeMethods.PostThreadMessageW(_threadId, WmInstall, IntPtr.Zero, IntPtr.Zero);
-        _opDone.Wait(500);
+        try
+        {
+            _current = this;
+            _opDone.Reset();
+            NativeMethods.PostThreadMessageW(threadId, WmInstall, IntPtr.Zero, IntPtr.Zero);
+            _opDone.Wait(500);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 
     public void Uninstall()
     {
-        if (_threadId != 0)
+        var threadId = Volatile.Read(ref _threadId);
+        if (threadId != 0 && !_disposed)
         {
-            _opDone.Reset();
-            NativeMethods.PostThreadMessageW(_threadId, WmUninstall, IntPtr.Zero, IntPtr.Zero);
-            _opDone.Wait(500);
+            try
+            {
+                _opDone.Reset();
+                NativeMethods.PostThreadMessageW(threadId, WmUninstall, IntPtr.Zero, IntPtr.Zero);
+                _opDone.Wait(500);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
         }
 
         if (ReferenceEquals(_current, this))
@@ -67,17 +81,60 @@ internal sealed class MouseHook : IDisposable
         }
 
         _disposed = true;
-        Uninstall();
-        if (_threadId != 0)
-        {
-            NativeMethods.PostThreadMessageW(_threadId, NativeMethods.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
-        }
-
-        _thread?.Join(500);
+        var thread = _thread;
         _thread = null;
-        _threadId = 0;
-        _threadReady.Dispose();
-        _opDone.Dispose();
+        if (thread != null)
+        {
+            var threadId = Volatile.Read(ref _threadId);
+            if (threadId == 0)
+            {
+                try
+                {
+                    _threadReady.Wait(1000);
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+
+                threadId = Volatile.Read(ref _threadId);
+            }
+
+            if (threadId != 0)
+            {
+                NativeMethods.PostThreadMessageW(threadId, NativeMethods.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+            }
+
+            var joined = thread.Join(1000);
+            if (!joined && threadId != 0)
+            {
+                NativeMethods.PostThreadMessageW(threadId, NativeMethods.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+                joined = thread.Join(500);
+            }
+
+            Volatile.Write(ref _threadId, 0);
+            if (ReferenceEquals(_current, this))
+            {
+                _current = null;
+            }
+
+            // An unjoined background thread may still signal these; only dispose after it exits.
+            if (joined)
+            {
+                _threadReady.Dispose();
+                _opDone.Dispose();
+            }
+        }
+        else
+        {
+            Volatile.Write(ref _threadId, 0);
+            if (ReferenceEquals(_current, this))
+            {
+                _current = null;
+            }
+
+            _threadReady.Dispose();
+            _opDone.Dispose();
+        }
     }
 
     private void EnsureThread()
@@ -87,34 +144,41 @@ internal sealed class MouseHook : IDisposable
             return;
         }
 
-        _thread = new Thread(ThreadMain)
+        var thread = new Thread(ThreadMain)
         {
             IsBackground = true,
             Name = "KeyPeck MouseHook",
         };
-        _thread.Start();
-        _threadReady.Wait(1000);
+        _thread = thread;
+        thread.Start();
+        try
+        {
+            _threadReady.Wait(1000);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 
     private void ThreadMain()
     {
-        _threadId = NativeMethods.GetCurrentThreadId();
+        Volatile.Write(ref _threadId, NativeMethods.GetCurrentThreadId());
         NativeMethods.PeekMessageW(out _, IntPtr.Zero, 0, 0, 0);
-        _threadReady.Set();
+        TrySet(_threadReady);
 
-        while (NativeMethods.GetMessageW(out var message, IntPtr.Zero, 0, 0) > 0)
+        while (!_disposed && NativeMethods.GetMessageW(out var message, IntPtr.Zero, 0, 0) > 0)
         {
             if (message.message == WmInstall)
             {
                 InstallOnThread();
-                _opDone.Set();
+                TrySet(_opDone);
                 continue;
             }
 
             if (message.message == WmUninstall)
             {
                 UninstallOnThread();
-                _opDone.Set();
+                TrySet(_opDone);
                 continue;
             }
 
@@ -127,6 +191,7 @@ internal sealed class MouseHook : IDisposable
 
     private void InstallOnThread()
     {
+        _current = this;
         if (_hook == IntPtr.Zero)
         {
             _hook = NativeMethods.SetWindowsHookExW(
@@ -143,6 +208,17 @@ internal sealed class MouseHook : IDisposable
         {
             NativeMethods.UnhookWindowsHookEx(_hook);
             _hook = IntPtr.Zero;
+        }
+    }
+
+    private static void TrySet(ManualResetEventSlim handle)
+    {
+        try
+        {
+            handle.Set();
+        }
+        catch (ObjectDisposedException)
+        {
         }
     }
 
