@@ -24,7 +24,7 @@ public sealed class SettingsStore
         {
             var json = File.ReadAllText(Path);
             var settings = JsonSerializer.Deserialize(json, SettingsJsonContext.Default.AppSettings) ?? new AppSettings();
-            settings.ExtraSkippedProcesses = AppSettings.NormalizeProcesses(settings.ExtraSkippedProcesses);
+            settings.Normalize();
             if (!settings.HasEnabledTrigger)
             {
                 settings.UseShiftF = true;
@@ -34,7 +34,7 @@ public sealed class SettingsStore
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            return new AppSettings();
+            return new AppSettings { Profile = UserProfile.Safe };
         }
         catch (JsonException)
         {
@@ -45,7 +45,7 @@ public sealed class SettingsStore
 
     public void Save(AppSettings settings)
     {
-        settings.ExtraSkippedProcesses = AppSettings.NormalizeProcesses(settings.ExtraSkippedProcesses);
+        settings.Normalize();
         if (!settings.HasEnabledTrigger)
         {
             settings.UseShiftF = true;

@@ -38,6 +38,7 @@ public class SettingsTests : IDisposable
     public void Load_MissingFile_ReturnsDefaults()
     {
         var loaded = new SettingsStore(SettingsPath).Load();
+        Assert.Equal(UserProfile.Safe, loaded.Profile);
         Assert.True(loaded.UseShiftF);
         Assert.True(loaded.UseAltSemicolon);
         Assert.True(loaded.SkipBrowsers);
