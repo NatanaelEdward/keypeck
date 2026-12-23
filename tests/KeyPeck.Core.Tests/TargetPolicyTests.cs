@@ -21,4 +21,27 @@ public class TargetPolicyTests
     {
         Assert.Equal(expected, TargetPolicy.IsExplorerPropertyCell(windowClass, controlTypeId, className));
     }
+
+    [Theory]
+    [InlineData("Shell_TrayWnd", true)]
+    [InlineData("Shell_SecondaryTrayWnd", true)]
+    [InlineData("CabinetWClass", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void IsTaskbarWindowClass_MatchesMainAndSecondaryTaskbars(string? windowClass, bool expected)
+    {
+        Assert.Equal(expected, TargetPolicy.IsTaskbarWindowClass(windowClass));
+    }
+
+    [Theory]
+    [InlineData(true, "Shell_TrayWnd", 0)]
+    [InlineData(true, "Notepad", 0)]
+    [InlineData(false, "Shell_TrayWnd", 2)]
+    [InlineData(false, "Shell_SecondaryTrayWnd", 2)]
+    [InlineData(false, "Notepad", 1)]
+    [InlineData(false, null, 1)]
+    public void WindowSortPriority_ForegroundFirstThenTaskbarsLast(bool isForeground, string? windowClass, int expected)
+    {
+        Assert.Equal(expected, TargetPolicy.WindowSortPriority(isForeground, windowClass));
+    }
 }

@@ -108,42 +108,57 @@ internal sealed class UiaScanner
                 IntPtr explorerCache = IntPtr.Zero;
                 try
                 {
-                    var controlCondition = AddCondition(conditions, uia.CreatePropertyCondition(UIA_PropertyIds.UIA_IsControlElementPropertyId, true));
-                    var typeCondition = IntPtr.Zero;
-                    foreach (var typeId in ActionableTypeIds)
+                    IntPtr targetCondition;
+                    try
                     {
-                        var condition = AddCondition(conditions, uia.CreatePropertyCondition(UIA_PropertyIds.UIA_ControlTypePropertyId, typeId));
-                        typeCondition = typeCondition == IntPtr.Zero
-                            ? condition
-                            : AddCondition(conditions, uia.CreateOrCondition(typeCondition, condition));
-                    }
+                        var controlCondition = AddCondition(conditions, uia.CreatePropertyCondition(UIA_PropertyIds.UIA_IsControlElementPropertyId, true));
+                        var typeCondition = IntPtr.Zero;
+                        foreach (var typeId in ActionableTypeIds)
+                        {
+                            var condition = AddCondition(conditions, uia.CreatePropertyCondition(UIA_PropertyIds.UIA_ControlTypePropertyId, typeId));
+                            typeCondition = typeCondition == IntPtr.Zero
+                                ? condition
+                                : AddCondition(conditions, uia.CreateOrCondition(typeCondition, condition));
+                        }
 
-                    foreach (var propertyId in ActionablePatternPropertyIds)
+                        foreach (var propertyId in ActionablePatternPropertyIds)
+                        {
+                            var condition = AddCondition(conditions, uia.CreatePropertyCondition(propertyId, true));
+                            typeCondition = typeCondition == IntPtr.Zero
+                                ? condition
+                                : AddCondition(conditions, uia.CreateOrCondition(typeCondition, condition));
+                        }
+
+                        targetCondition = AddCondition(conditions, uia.CreateAndCondition(controlCondition, typeCondition));
+                        if (targetCondition == IntPtr.Zero)
+                        {
+                            throw new InvalidOperationException("Could not create the UI Automation target condition.");
+                        }
+
+                        cache = uia.CreateCacheRequest();
+                        if (cache == IntPtr.Zero)
+                        {
+                            throw new InvalidOperationException("Could not create a UI Automation cache request.");
+                        }
+
+                        UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_ControlTypePropertyId);
+                        UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_NamePropertyId);
+                        UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_BoundingRectanglePropertyId);
+                        UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_IsEnabledPropertyId);
+                        UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_IsOffscreenPropertyId);
+                        UiaClient.CacheSetElementMode(cache, AutomationElementMode.AutomationElementMode_None);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
                     {
-                        var condition = AddCondition(conditions, uia.CreatePropertyCondition(propertyId, true));
-                        typeCondition = typeCondition == IntPtr.Zero
-                            ? condition
-                            : AddCondition(conditions, uia.CreateOrCondition(typeCondition, condition));
-                    }
+                        // Abort the whole UIA scan so the controller falls back to grid instead of
+                        // showing a partial desktop-icon-only result.
+                        if (DebugLog.Enabled)
+                        {
+                            DebugLog.Write("UIA scan setup failed: " + ex.GetType().Name);
+                        }
 
-                    var targetCondition = AddCondition(conditions, uia.CreateAndCondition(controlCondition, typeCondition));
-                    if (targetCondition == IntPtr.Zero)
-                    {
-                        throw new InvalidOperationException("Could not create the UI Automation target condition.");
+                        throw new InvalidOperationException("Could not set up the UI Automation scan.", ex);
                     }
-
-                    cache = uia.CreateCacheRequest();
-                    if (cache == IntPtr.Zero)
-                    {
-                        throw new InvalidOperationException("Could not create a UI Automation cache request.");
-                    }
-
-                    UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_ControlTypePropertyId);
-                    UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_NamePropertyId);
-                    UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_BoundingRectanglePropertyId);
-                    UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_IsEnabledPropertyId);
-                    UiaClient.CacheAddProperty(cache, UIA_PropertyIds.UIA_IsOffscreenPropertyId);
-                    UiaClient.CacheSetElementMode(cache, AutomationElementMode.AutomationElementMode_None);
 
                     foreach (var window in windows)
                     {
@@ -273,7 +288,7 @@ internal sealed class UiaScanner
                                         ControlTypeName(UiaClient.GetCachedControlType(element)),
                                         UiaClient.GetCachedName(element));
 
-                                    if (window.ClassName == "Shell_TrayWnd")
+                                    if (TargetPolicy.IsTaskbarWindowClass(window.ClassName))
                                     {
                                         taskbarTargets.Add(target);
                                     }
@@ -305,13 +320,6 @@ internal sealed class UiaScanner
                             ComRelease.Release(root);
                         }
                     }
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch
-                {
                 }
                 finally
                 {
@@ -437,33 +445,31 @@ internal sealed class UiaScanner
 
                 NativeMethods.GetWindowThreadProcessId(hwnd, out var pid);
                 var isOwn = pid == Environment.ProcessId;
-                if (!isOwn)
+                var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
+                if ((exStyle & NativeMethods.WS_EX_TRANSPARENT) == 0)
                 {
-                    var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
-                    if ((exStyle & NativeMethods.WS_EX_TRANSPARENT) == 0)
+                    var covered = false;
+                    foreach (var occluder in occluders)
                     {
-                        var covered = false;
-                        foreach (var occluder in occluders)
+                        if (bounds.X >= occluder.X && bounds.Y >= occluder.Y
+                            && bounds.Right <= occluder.Right && bounds.Bottom <= occluder.Bottom)
                         {
-                            if (bounds.X >= occluder.X && bounds.Y >= occluder.Y
-                                && bounds.Right <= occluder.Right && bounds.Bottom <= occluder.Bottom)
-                            {
-                                covered = true;
-                                break;
-                            }
+                            covered = true;
+                            break;
                         }
+                    }
 
-                        if (!covered)
-                        {
-                            occluders.Add(bounds);
-                        }
-                        else if (hwnd != foregroundHwnd)
-                        {
-                            return true;
-                        }
+                    if (!covered)
+                    {
+                        occluders.Add(bounds);
+                    }
+                    else if (hwnd != foregroundHwnd)
+                    {
+                        return true;
                     }
                 }
 
+                // Own-window overlays (Settings/Help) still occlude background targets, but are never targets.
                 if (isOwn)
                 {
                     return true;
@@ -496,8 +502,8 @@ internal sealed class UiaScanner
 
         windows.Sort((a, b) =>
         {
-            var priorityA = a.IsForeground ? 0 : a.ClassName == "Shell_TrayWnd" ? 2 : 1;
-            var priorityB = b.IsForeground ? 0 : b.ClassName == "Shell_TrayWnd" ? 2 : 1;
+            var priorityA = TargetPolicy.WindowSortPriority(a.IsForeground, a.ClassName);
+            var priorityB = TargetPolicy.WindowSortPriority(b.IsForeground, b.ClassName);
             return priorityA != priorityB ? priorityA.CompareTo(priorityB) : a.ZOrder.CompareTo(b.ZOrder);
         });
 

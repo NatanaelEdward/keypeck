@@ -6,7 +6,7 @@ namespace KeyPeck;
 
 internal static class ProcessNames
 {
-    private static readonly ConcurrentDictionary<int, (string Name, long Ticks)> Cache = new();
+    private static readonly ConcurrentDictionary<int, ProcessNameCacheEntry> Cache = new();
 
     public static string GetName(int pid)
     {
@@ -16,28 +16,54 @@ internal static class ProcessNames
         }
 
         var now = Environment.TickCount64;
-        if (Cache.TryGetValue(pid, out var entry) && now - entry.Ticks < 30000)
-        {
-            return entry.Name;
-        }
-
-        var name = string.Empty;
+        Process? process = null;
         try
         {
-            using var process = Process.GetProcessById(pid);
-            name = AppSettings.NormalizeProcessName(process.ProcessName);
+            process = Process.GetProcessById(pid);
         }
         catch
         {
-            name = string.Empty;
         }
 
-        if (Cache.Count > 256)
+        using (process)
         {
-            Cache.Clear();
-        }
+            long? startTicks = null;
+            if (process != null)
+            {
+                try
+                {
+                    startTicks = process.StartTime.Ticks;
+                }
+                catch
+                {
+                }
+            }
 
-        Cache[pid] = (name, now);
-        return name;
+            if (Cache.TryGetValue(pid, out var entry)
+                && ProcessNameCachePolicy.IsHit(entry, startTicks, now))
+            {
+                return entry.Name;
+            }
+
+            var name = string.Empty;
+            if (process != null)
+            {
+                try
+                {
+                    name = AppSettings.NormalizeProcessName(process.ProcessName);
+                }
+                catch
+                {
+                }
+            }
+
+            if (Cache.Count > 256)
+            {
+                Cache.Clear();
+            }
+
+            Cache[pid] = new ProcessNameCacheEntry(name, startTicks, now);
+            return name;
+        }
     }
 }
