@@ -381,12 +381,13 @@ internal sealed class App : IDisposable
 
     private void OpenSettings()
     {
+        var baseline = _settings.Clone();
         SettingsWindow.Show(
             _hwnd,
             _settings,
             updated =>
             {
-                var merged = SettingsMerge.ApplyUiFields(_settings, updated);
+                var merged = SettingsMerge.ApplyWindowEdits(_settings, baseline, updated);
                 if (!SaveSettings(merged))
                 {
                     return false;

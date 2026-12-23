@@ -13,6 +13,8 @@ internal static partial class NativeMethods
     public const uint WS_TABSTOP = 0x00010000;
     public const uint WS_VSCROLL = 0x00200000;
     public const uint WS_BORDER = 0x00800000;
+    public const uint WS_GROUP = 0x00020000;
+    public const uint WS_CLIPCHILDREN = 0x02000000;
 
     public const uint WS_EX_TOPMOST = 0x00000008;
     public const uint WS_EX_DLGMODALFRAME = 0x00000001;
@@ -24,7 +26,10 @@ internal static partial class NativeMethods
 
     public const uint WM_NULL = 0x0000;
     public const uint WM_DESTROY = 0x0002;
+    public const uint WM_SIZE = 0x0005;
     public const uint WM_CLOSE = 0x0010;
+    public const uint WM_VSCROLL = 0x0115;
+    public const uint WM_DPICHANGED = 0x02E0;
     public const uint WM_QUERYENDSESSION = 0x0011;
     public const uint WM_ENDSESSION = 0x0016;
     public const uint WM_SETTINGCHANGE = 0x001A;
@@ -46,10 +51,51 @@ internal static partial class NativeMethods
 
     public const uint BS_AUTOCHECKBOX = 0x00000003;
     public const uint BS_DEFPUSHBUTTON = 0x00000001;
+    public const uint BS_AUTORADIOBUTTON = 0x00000009;
     public const uint ES_MULTILINE = 0x0004;
     public const uint ES_AUTOVSCROLL = 0x0040;
+    public const uint ES_AUTOHSCROLL = 0x0080;
     public const uint ES_WANTRETURN = 0x1000;
     public const uint SS_NOPREFIX = 0x0080;
+
+    public const uint CBS_DROPDOWN = 0x0002;
+    public const uint CBS_DROPDOWNLIST = 0x0003;
+    public const uint CBS_AUTOHSCROLL = 0x0040;
+    public const uint LBS_NOTIFY = 0x0001;
+    public const uint LBS_NOINTEGRALHEIGHT = 0x0100;
+
+    public const uint CB_ADDSTRING = 0x0143;
+    public const uint CB_GETCURSEL = 0x0147;
+    public const uint CB_RESETCONTENT = 0x014B;
+    public const uint CB_SETCURSEL = 0x014E;
+    public const uint LB_ADDSTRING = 0x0180;
+    public const uint LB_RESETCONTENT = 0x0184;
+    public const uint LB_SETCURSEL = 0x0186;
+    public const uint LB_GETCURSEL = 0x0188;
+
+    public const uint BN_SETFOCUS = 0x0006;
+    public const uint EN_SETFOCUS = 0x0100;
+    public const uint EN_CHANGE = 0x0300;
+    public const uint CBN_EDITCHANGE = 0x0005;
+    public const uint CBN_SETFOCUS = 0x0009;
+    public const uint LBN_SETFOCUS = 0x0004;
+
+    public const int GWL_STYLE = -16;
+    public const int SB_VERT = 1;
+    public const int SB_LINEUP = 0;
+    public const int SB_LINEDOWN = 1;
+    public const int SB_PAGEUP = 2;
+    public const int SB_PAGEDOWN = 3;
+    public const int SB_THUMBPOSITION = 4;
+    public const int SB_THUMBTRACK = 5;
+    public const int SB_TOP = 6;
+    public const int SB_BOTTOM = 7;
+    public const uint SIF_RANGE = 0x0001;
+    public const uint SIF_PAGE = 0x0002;
+    public const uint SIF_POS = 0x0004;
+    public const uint SIF_TRACKPOS = 0x0010;
+    public const uint SWP_FRAMECHANGED = 0x0020;
+    public const int SW_SHOWNORMAL = 1;
 
     public const uint MF_STRING = 0x00000000;
     public const uint MF_CHECKED = 0x00000008;
@@ -71,6 +117,8 @@ internal static partial class NativeMethods
     public const byte AC_SRC_ALPHA = 1;
 
     public const uint MB_OK = 0x00000000;
+    public const uint MB_OKCANCEL = 0x00000001;
+    public const uint MB_ICONQUESTION = 0x00000020;
     public const uint MB_ICONINFORMATION = 0x00000040;
     public const uint MB_ICONWARNING = 0x00000030;
     public const uint MB_SETFOREGROUND = 0x00010000;
@@ -140,6 +188,18 @@ internal static partial class NativeMethods
     {
         public int cx;
         public int cy;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SCROLLINFO
+    {
+        public uint cbSize;
+        public uint fMask;
+        public int nMin;
+        public int nMax;
+        public uint nPage;
+        public int nPos;
+        public int nTrackPos;
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -321,6 +381,28 @@ internal static partial class NativeMethods
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool AdjustWindowRectExForDpi(ref RECT lpRect, uint dwStyle, [MarshalAs(UnmanagedType.Bool)] bool bMenu, uint dwExStyle, uint dpi);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool ShowScrollBar(IntPtr hWnd, int wBar, [MarshalAs(UnmanagedType.Bool)] bool bShow);
+
+    [DllImport("user32.dll")]
+    public static extern int SetScrollInfo(IntPtr hwnd, int nBar, ref SCROLLINFO lpsi, [MarshalAs(UnmanagedType.Bool)] bool redraw);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetScrollInfo(IntPtr hwnd, int nBar, ref SCROLLINFO lpsi);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr ShellExecuteW(IntPtr hwnd, string? lpOperation, string lpFile, string? lpParameters, string? lpDirectory, int nShowCmd);
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern UIntPtr SetTimer(IntPtr hWnd, UIntPtr nIDEvent, uint uElapse, IntPtr lpTimerFunc);
