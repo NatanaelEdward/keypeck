@@ -301,7 +301,7 @@ internal sealed class ActionExecutor
                         }
 
                         if (controlTypeId == UIA_ControlTypeIds.UIA_DocumentControlTypeId
-                            && !IsEditableDocument(element))
+                            && !UiaEditor.IsEditableDocument(element))
                         {
                             continue;
                         }
@@ -443,28 +443,6 @@ internal sealed class ActionExecutor
         if (completed != work && DebugLog.Enabled)
         {
             DebugLog.Write("FocusFirstInput aborted: UI task timeout");
-        }
-    }
-
-    private static bool IsEditableDocument(IntPtr element)
-    {
-        var pattern = UiaClient.GetCurrentPattern(element, UIA_PatternIds.UIA_ValuePatternId);
-        if (pattern == IntPtr.Zero)
-        {
-            return false;
-        }
-
-        try
-        {
-            return UiaClient.TryGetValueIsReadOnly(pattern, out var isReadOnly) && !isReadOnly;
-        }
-        catch
-        {
-            return false;
-        }
-        finally
-        {
-            ComRelease.Release(pattern);
         }
     }
 

@@ -47,6 +47,24 @@ public class TypingGuardPolicyTests
     }
 
     [Theory]
+    [InlineData(FocusKind.Document)]
+    [InlineData(FocusKind.Button)]
+    [InlineData(FocusKind.Other)]
+    public void ShouldPassThrough_ImeActive_Passes(FocusKind kind)
+    {
+        Assert.True(TypingGuardPolicy.ShouldPassThrough(new FocusSnapshot(kind, null, ImeActive: true)));
+    }
+
+    [Theory]
+    [InlineData(FocusKind.Document)]
+    [InlineData(FocusKind.Button)]
+    [InlineData(FocusKind.Other)]
+    public void ShouldPassThrough_ElevatedAboveSelf_Passes(FocusKind kind)
+    {
+        Assert.True(TypingGuardPolicy.ShouldPassThrough(new FocusSnapshot(kind, null, ElevatedAboveSelf: true)));
+    }
+
+    [Theory]
     [InlineData("Edit")]
     [InlineData("RichEdit20W")]
     [InlineData("RichEditD2DPT")]
@@ -114,6 +132,24 @@ public class TypingGuardPolicyTests
     {
         Assert.False(TypingGuardPolicy.IsEditableText(new FocusSnapshot(FocusKind.Edit, null, TimedOut: true)));
         Assert.False(TypingGuardPolicy.IsEditableText(new FocusSnapshot(FocusKind.Document, null, TimedOut: true, EditableDocument: true)));
+    }
+
+    [Theory]
+    [InlineData(FocusKind.Edit, null, false)]
+    [InlineData(FocusKind.ComboBox, null, false)]
+    [InlineData(FocusKind.Document, null, true)]
+    [InlineData(FocusKind.Other, "Edit", false)]
+    public void IsEditableText_ImeActive_IsFalse(FocusKind kind, string? legacyClass, bool editableDocument)
+    {
+        var snapshot = new FocusSnapshot(kind, legacyClass, EditableDocument: editableDocument, ImeActive: true);
+        Assert.False(TypingGuardPolicy.IsEditableText(snapshot));
+    }
+
+    [Fact]
+    public void IsEditableText_ElevatedAboveSelf_IsFalse()
+    {
+        Assert.False(TypingGuardPolicy.IsEditableText(new FocusSnapshot(FocusKind.Edit, null, ElevatedAboveSelf: true)));
+        Assert.False(TypingGuardPolicy.IsEditableText(new FocusSnapshot(FocusKind.Other, "Edit", ElevatedAboveSelf: true)));
     }
 
     [Theory]

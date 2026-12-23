@@ -15,7 +15,9 @@ public readonly record struct FocusSnapshot(
     FocusKind Kind,
     string? LegacyClassName,
     bool TimedOut = false,
-    bool EditableDocument = false);
+    bool EditableDocument = false,
+    bool ImeActive = false,
+    bool ElevatedAboveSelf = false);
 
 public static class TypingGuardPolicy
 {
@@ -37,7 +39,7 @@ public static class TypingGuardPolicy
 
     public static bool ShouldPassThrough(FocusSnapshot snapshot)
     {
-        if (snapshot.TimedOut)
+        if (snapshot.ImeActive || snapshot.ElevatedAboveSelf || snapshot.TimedOut)
         {
             return true;
         }
@@ -57,7 +59,7 @@ public static class TypingGuardPolicy
 
     public static bool IsEditableText(FocusSnapshot snapshot)
     {
-        if (snapshot.TimedOut)
+        if (snapshot.ImeActive || snapshot.ElevatedAboveSelf || snapshot.TimedOut)
         {
             return false;
         }
