@@ -63,6 +63,34 @@ public static class OverlayMetrics
     public static (int Width, int Height) GridBadgeSize(string label, double dpiX, double dpiY, double badgeScale) =>
         Size(label?.Length ?? 0, 10, 16, 24, dpiX, dpiY, badgeScale);
 
+    public static double FitFontSize(
+        double preferredSize,
+        double measuredWidth,
+        double measuredHeight,
+        double availableWidth,
+        double availableHeight)
+    {
+        if (!double.IsFinite(preferredSize) || preferredSize <= 0
+            || !double.IsFinite(availableWidth) || !double.IsFinite(availableHeight)
+            || availableWidth <= 0 || availableHeight <= 0)
+        {
+            return 1.0;
+        }
+
+        var scale = 1.0;
+        if (double.IsFinite(measuredWidth) && measuredWidth > 0 && measuredWidth > availableWidth)
+        {
+            scale = Math.Min(scale, availableWidth / measuredWidth);
+        }
+
+        if (double.IsFinite(measuredHeight) && measuredHeight > 0 && measuredHeight > availableHeight)
+        {
+            scale = Math.Min(scale, availableHeight / measuredHeight);
+        }
+
+        return Math.Max(1.0, preferredSize * scale);
+    }
+
     internal static double ValidDpi(double dpi) =>
         double.IsFinite(dpi) && dpi > 0 ? dpi : 1.0;
 

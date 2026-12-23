@@ -180,7 +180,8 @@ internal sealed class OverlayManager : IDisposable
                 monitor.DpiScaleY,
                 hud,
                 scale,
-                palette);
+                palette,
+                crosshairBounds: cellBounds);
         var shown = new HashSet<IntPtr>();
         if (ok)
         {

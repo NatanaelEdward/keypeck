@@ -33,7 +33,6 @@ internal sealed class HintController : IDisposable
     private IReadOnlyList<GridCell> _subgridCells = Array.Empty<GridCell>();
     private HintMatcher? _subgridMatcher;
     private GridCell _selectedCell;
-    private NudgeHud? _nudgeHud;
     private int _nudgeMonitorNumber = 1;
     private int _nudgeX;
     private int _nudgeY;
@@ -679,7 +678,6 @@ internal sealed class HintController : IDisposable
             _activeMonitor.DpiScaleX,
             _activeMonitor.DpiScaleY,
             _settings.BadgeScale);
-        _nudgeHud = hud;
         var prefix = _subgridMatcher?.Prefix ?? string.Empty;
         var visible = _subgridMatcher != null ? new HashSet<int>(_subgridMatcher.VisibleIndices) : null;
         try
@@ -809,7 +807,6 @@ internal sealed class HintController : IDisposable
         _subgridCells = Array.Empty<GridCell>();
         _subgridMatcher = null;
         _selectedCell = default;
-        _nudgeHud = null;
         _nudgeMonitorNumber = 1;
     }
 

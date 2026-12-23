@@ -59,9 +59,9 @@ internal sealed class App : IDisposable
 
         _sessionNotificationRegistered = NativeMethods.WTSRegisterSessionNotification(_hwnd, NativeMethods.NOTIFY_FOR_THIS_SESSION);
         var sessionError = _sessionNotificationRegistered ? 0 : Marshal.GetLastWin32Error();
-        DebugLog.Write($"Session notification registered={_sessionNotificationRegistered} error={sessionError}");
         _dispatcher.Attach(_hwnd);
         _settingsStore = new SettingsStore(SettingsStore.GetDefaultPath());
+        Exception? settingsLoadError = null;
         try
         {
             _settings = _settingsStore.Load();
@@ -70,10 +70,15 @@ internal sealed class App : IDisposable
         {
             _settings = new AppSettings { Profile = UserProfile.Safe };
             _settingsReadOnly = true;
-            DebugLog.Write($"Settings load failed; running with Safe defaults read-only: {ex.GetType().Name}: {ex.Message}");
+            settingsLoadError = ex;
         }
 
         DebugLog.SetEnabled(_settings.DebugLog);
+        DebugLog.Write($"Session notification registered={_sessionNotificationRegistered} error={sessionError}");
+        if (settingsLoadError != null)
+        {
+            DebugLog.Write($"Settings load failed; running with Safe defaults read-only: {settingsLoadError.GetType().Name}: {settingsLoadError.Message}");
+        }
         _fallbackKeymap = CreateFallbackKeymap(_settings);
         _typingGuard = new TypingGuard(() => _settings);
         var scanner = new UiaScanner(() => _settings);

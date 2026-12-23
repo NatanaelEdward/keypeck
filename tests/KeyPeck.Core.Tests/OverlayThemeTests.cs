@@ -170,4 +170,65 @@ public class OverlayThemeTests
         Assert.Equal((int.MaxValue, int.MaxValue), huge);
         Assert.Equal((int.MaxValue, int.MaxValue), hugeGrid);
     }
+
+    [Fact]
+    public void FitFontSize_KeepsPreferredSizeWhenTextFits()
+    {
+        Assert.Equal(16.0, OverlayMetrics.FitFontSize(16.0, measuredWidth: 10, measuredHeight: 12, availableWidth: 30, availableHeight: 20));
+        Assert.Equal(16.0, OverlayMetrics.FitFontSize(16.0, measuredWidth: 30, measuredHeight: 20, availableWidth: 30, availableHeight: 20));
+    }
+
+    [Theory]
+    [InlineData(16.0, 20.0, 12.0, 10.0, 20.0, 8.0)]
+    [InlineData(16.0, 10.0, 24.0, 30.0, 12.0, 8.0)]
+    [InlineData(16.0, 40.0, 30.0, 20.0, 20.0, 8.0)]
+    [InlineData(24.0, 37.5, 43.2, 33.0, 30.0, 16.666666666666668)]
+    public void FitFontSize_ShrinksByTightestDimension(
+        double preferred,
+        double measuredWidth,
+        double measuredHeight,
+        double availableWidth,
+        double availableHeight,
+        double expected)
+    {
+        Assert.Equal(
+            expected,
+            OverlayMetrics.FitFontSize(preferred, measuredWidth, measuredHeight, availableWidth, availableHeight),
+            precision: 10);
+    }
+
+    [Fact]
+    public void FitFontSize_NeverReturnsBelowOnePixel()
+    {
+        Assert.Equal(1.0, OverlayMetrics.FitFontSize(16.0, 100, 100, 1, 1));
+    }
+
+    [Theory]
+    [InlineData(double.NaN, 10, 10, 10, 10)]
+    [InlineData(double.PositiveInfinity, 10, 10, 10, 10)]
+    [InlineData(0.0, 10, 10, 10, 10)]
+    [InlineData(-2.0, 10, 10, 10, 10)]
+    [InlineData(16.0, 10, 10, 0, 10)]
+    [InlineData(16.0, 10, 10, 10, -1)]
+    [InlineData(16.0, 10, 10, double.NaN, 10)]
+    [InlineData(16.0, 10, 10, 10, double.PositiveInfinity)]
+    public void FitFontSize_InvalidInputs_ReturnOnePixel(
+        double preferred,
+        double measuredWidth,
+        double measuredHeight,
+        double availableWidth,
+        double availableHeight)
+    {
+        Assert.Equal(
+            1.0,
+            OverlayMetrics.FitFontSize(preferred, measuredWidth, measuredHeight, availableWidth, availableHeight));
+    }
+
+    [Fact]
+    public void FitFontSize_UnusableMeasurements_DoNotConstrain()
+    {
+        Assert.Equal(16.0, OverlayMetrics.FitFontSize(16.0, 0, 0, 30, 20));
+        Assert.Equal(16.0, OverlayMetrics.FitFontSize(16.0, double.NaN, double.NaN, 30, 20));
+        Assert.Equal(16.0, OverlayMetrics.FitFontSize(16.0, -5, -5, 30, 20));
+    }
 }

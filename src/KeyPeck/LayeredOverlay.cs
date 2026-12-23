@@ -36,6 +36,7 @@ internal sealed class LayeredOverlay : IDisposable
     private int _surfaceHeight;
     private Font? _hintFont;
     private Font? _gridFont;
+    private readonly Dictionary<(bool IsGrid, int HalfPixels), Font> _fittedFonts = new();
     private Pen? _borderPen;
     private float _fontScaleX;
     private float _fontScaleY;
@@ -79,7 +80,8 @@ internal sealed class LayeredOverlay : IDisposable
         double scaleY,
         NudgeHud? hud = null,
         double badgeScale = 1.0,
-        OverlayPalette? palette = null)
+        OverlayPalette? palette = null,
+        PixelRect? crosshairBounds = null)
     {
         if (!IsValid
             || _hwnd == IntPtr.Zero
@@ -133,7 +135,7 @@ internal sealed class LayeredOverlay : IDisposable
 
             if (hud is { } nudgeHud)
             {
-                if (cellBounds is { } selectedCellBounds)
+                if ((crosshairBounds ?? cellBounds) is { } selectedCellBounds)
                 {
                     DrawCrosshair(graphics, nudgeHud, selectedCellBounds, windowBounds, scaleX, normalizedBadgeScale);
                 }
@@ -349,11 +351,83 @@ internal sealed class LayeredOverlay : IDisposable
         _hintFont = null;
         _gridFont?.Dispose();
         _gridFont = null;
+        foreach (var font in _fittedFonts.Values)
+        {
+            font.Dispose();
+        }
+
+        _fittedFonts.Clear();
         _borderPen?.Dispose();
         _borderPen = null;
         _fontScaleX = 0;
         _fontScaleY = 0;
         _borderScale = 0;
+    }
+
+    private Font FitFont(
+        Graphics graphics,
+        string label,
+        Font baseFont,
+        bool isGrid,
+        float availableWidth,
+        float availableHeight,
+        StringFormat format)
+    {
+        var measured = graphics.MeasureString(label, baseFont, new PointF(0, 0), format);
+        if (measured.Width <= availableWidth && measured.Height <= availableHeight)
+        {
+            return baseFont;
+        }
+
+        var size = (float)OverlayMetrics.FitFontSize(
+            baseFont.Size,
+            measured.Width,
+            measured.Height,
+            availableWidth,
+            availableHeight);
+        var font = GetFittedFont(isGrid, baseFont, size);
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            measured = graphics.MeasureString(label, font, new PointF(0, 0), format);
+            if (measured.Width <= availableWidth && measured.Height <= availableHeight)
+            {
+                return font;
+            }
+
+            var nextKey = HalfPixelKey(font.Size) - 1;
+            if (nextKey < 2)
+            {
+                return font;
+            }
+
+            font = GetFittedFontByKey(isGrid, baseFont, nextKey);
+        }
+
+        return font;
+    }
+
+    private static int HalfPixelKey(float size) => Math.Max(2, (int)Math.Floor(size * 2f));
+
+    private Font GetFittedFont(bool isGrid, Font baseFont, float size)
+    {
+        if (size >= baseFont.Size)
+        {
+            return baseFont;
+        }
+
+        return GetFittedFontByKey(isGrid, baseFont, HalfPixelKey(size));
+    }
+
+    private Font GetFittedFontByKey(bool isGrid, Font baseFont, int halfPixels)
+    {
+        var key = (isGrid, halfPixels);
+        if (!_fittedFonts.TryGetValue(key, out var font))
+        {
+            font = new Font(baseFont.FontFamily, halfPixels / 2f, baseFont.Style, GraphicsUnit.Pixel);
+            _fittedFonts[key] = font;
+        }
+
+        return font;
     }
 
     private bool Upload(PixelRect windowBounds)
@@ -540,23 +614,31 @@ internal sealed class LayeredOverlay : IDisposable
         graphics.DrawPath(borderPen, path);
 
         var label = badge.Label;
+        var fittedFont = FitFont(
+            graphics,
+            label,
+            font,
+            badge.IsGrid,
+            Math.Max(1f, rect.Width - 4f),
+            Math.Max(1f, rect.Height - 2f),
+            format);
         var prefixLength = Math.Clamp(badge.PrefixLength, 0, label.Length);
-        var labelWidth = graphics.MeasureString(label, font, new PointF(0, 0), format).Width;
+        var labelWidth = graphics.MeasureString(label, fittedFont, new PointF(0, 0), format).Width;
         var x = rect.X + (rect.Width - labelWidth) / 2f;
 
         if (prefixLength == 0)
         {
-            graphics.DrawString(label, font, _badgeText!, new RectangleF(x, rect.Y, labelWidth + 2f, rect.Height), format);
+            graphics.DrawString(label, fittedFont, _badgeText!, new RectangleF(x, rect.Y, labelWidth + 2f, rect.Height), format);
             return;
         }
 
         var prefix = label[..prefixLength];
         var rest = label[prefixLength..];
-        var prefixWidth = graphics.MeasureString(prefix, font, new PointF(0, 0), format).Width;
-        graphics.DrawString(prefix, font, _badgePrefix!, new RectangleF(x, rect.Y, prefixWidth + 2f, rect.Height), format);
+        var prefixWidth = graphics.MeasureString(prefix, fittedFont, new PointF(0, 0), format).Width;
+        graphics.DrawString(prefix, fittedFont, _badgePrefix!, new RectangleF(x, rect.Y, prefixWidth + 2f, rect.Height), format);
         if (rest.Length > 0)
         {
-            graphics.DrawString(rest, font, _badgeText!, new RectangleF(x + prefixWidth, rect.Y, labelWidth - prefixWidth + 2f, rect.Height), format);
+            graphics.DrawString(rest, fittedFont, _badgeText!, new RectangleF(x + prefixWidth, rect.Y, labelWidth - prefixWidth + 2f, rect.Height), format);
         }
     }
 
