@@ -71,9 +71,13 @@ internal sealed unsafe class UiaClient : IDisposable
     private const uint ClsCtxInProcServer = 1;
     private const uint CoInitMultithreaded = 0;
     private const int RpcEChangedMode = unchecked((int)0x80010106);
+    private const int ConnectionTimeoutMs = 1000;
+    private const int TransactionTimeoutMs = 2000;
 
     private static readonly Guid ClsidCuiAutomation = new("FF48DBA4-60EF-4201-AA87-54103EEF594E");
     private static readonly Guid IidIUiAutomation = new("30CBE57D-D9D0-452A-AB13-7AC5AC4825EE");
+    private static readonly Guid ClsidCuiAutomation8 = new("E22AD333-B25F-460C-83D0-0581107395C9");
+    private static readonly Guid IidIUiAutomation2 = new("34723AFF-0C9D-49D0-9896-7AB52DF8CD8A");
 
     private IntPtr _uia;
     private bool _uninitCom;
@@ -93,18 +97,48 @@ internal sealed unsafe class UiaClient : IDisposable
             return null;
         }
 
-        var hr = CoCreateInstance(in ClsidCuiAutomation, IntPtr.Zero, ClsCtxInProcServer, in IidIUiAutomation, out var uia);
-        if (hr < 0)
+        var hr = CoCreateInstance(in ClsidCuiAutomation8, IntPtr.Zero, ClsCtxInProcServer, in IidIUiAutomation2, out var uia);
+        var isV2 = hr >= 0 && uia != IntPtr.Zero;
+        if (!isV2)
         {
-            if (uninit)
+            if (uia != IntPtr.Zero)
             {
-                CoUninitialize();
+                ComRelease.Release(uia);
+                uia = IntPtr.Zero;
             }
 
-            return null;
+            hr = CoCreateInstance(in ClsidCuiAutomation, IntPtr.Zero, ClsCtxInProcServer, in IidIUiAutomation, out uia);
+            if (hr < 0 || uia == IntPtr.Zero)
+            {
+                if (uninit)
+                {
+                    CoUninitialize();
+                }
+
+                return null;
+            }
+
+            if (DebugLog.Enabled)
+            {
+                DebugLog.Write("UIA: CUIAutomation8/IUIAutomation2 unavailable; using CUIAutomation");
+            }
         }
 
-        return new UiaClient(uia, uninit);
+        var client = new UiaClient(uia, uninit);
+        if (isV2)
+        {
+            client.ConfigureTimeouts(ConnectionTimeoutMs, TransactionTimeoutMs);
+        }
+
+        return client;
+    }
+
+    private void ConfigureTimeouts(int connectionTimeoutMs, int transactionTimeoutMs)
+    {
+        // IUIAutomation2 adds AutoSetFocus (58/59), ConnectionTimeout (60/61) and
+        // TransactionTimeout (62/63) after IUIAutomation's methods (slots 3-57).
+        ((delegate* unmanaged[Stdcall]<IntPtr, uint, int>)(*(void***)_uia)[61])(_uia, (uint)connectionTimeoutMs);
+        ((delegate* unmanaged[Stdcall]<IntPtr, uint, int>)(*(void***)_uia)[63])(_uia, (uint)transactionTimeoutMs);
     }
 
     public void Dispose()

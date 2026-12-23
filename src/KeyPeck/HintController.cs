@@ -222,9 +222,16 @@ internal sealed class HintController : IDisposable
 
             if (completed != scanTask)
             {
+                if (completed.IsCanceled || cts.IsCancellationRequested)
+                {
+                    Observe(scanTask);
+                    return;
+                }
+
                 cts.Cancel();
                 Observe(scanTask);
-                DebugLog.Write("Scan timed out; falling back to grid");
+                _scanner.Quarantine(foregroundHwnd);
+                DebugLog.Write("Scan timed out; quarantined foreground and falling back to grid");
                 PostGridFallback(generation, foregroundHwnd);
                 return;
             }

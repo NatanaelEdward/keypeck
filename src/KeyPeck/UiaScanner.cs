@@ -7,6 +7,7 @@ internal sealed class UiaScanner
 {
     private const int MaxTargets = 600;
     private const int MaxConcurrentScans = 3;
+    private const int ChromiumRetryDelayMs = 150;
 
     private static readonly int[] ActionableTypeIds =
     {
@@ -36,12 +37,22 @@ internal sealed class UiaScanner
     };
 
     private readonly Func<AppSettings> _getSettings;
+    private readonly WindowQuarantine _quarantine;
     private readonly object _scanLock = new();
     private int _activeScans;
 
-    public UiaScanner(Func<AppSettings> getSettings)
+    public UiaScanner(Func<AppSettings> getSettings, WindowQuarantine? quarantine = null)
     {
         _getSettings = getSettings;
+        _quarantine = quarantine ?? new WindowQuarantine();
+    }
+
+    public void Quarantine(IntPtr hwnd)
+    {
+        if (hwnd != IntPtr.Zero)
+        {
+            _quarantine.Quarantine(hwnd.ToInt64(), Environment.TickCount64);
+        }
     }
 
     public Task<IReadOnlyList<HintTarget>?> ScanAsync(IntPtr foregroundHwnd, CancellationToken ct)
@@ -66,6 +77,8 @@ internal sealed class UiaScanner
                 }
                 finally
                 {
+                    // A hung provider holds its worker and slot until the UIA call returns; the cap
+                    // makes later scans fall back to grid instead of piling up blocked threads.
                     lock (_scanLock)
                     {
                         _activeScans--;
@@ -80,6 +93,7 @@ internal sealed class UiaScanner
     private IReadOnlyList<HintTarget> Scan(IntPtr foregroundHwnd, CancellationToken ct)
     {
         var settings = _getSettings();
+        _quarantine.Prune(Environment.TickCount64);
         var virtualScreen = Monitors.GetVirtualScreen();
         var windows = EnumerateWindows(foregroundHwnd, settings, virtualScreen);
         var regularTargets = new List<HintTarget>();
@@ -149,23 +163,51 @@ internal sealed class UiaScanner
                         IntPtr elements = IntPtr.Zero;
                         try
                         {
-                            root = uia.ElementFromHandle(window.Handle);
-                            if (root == IntPtr.Zero)
+                            var windowCache = isExplorer && explorerCache != IntPtr.Zero ? explorerCache : cache;
+                            var count = 0;
+                            for (var attempt = 0; ; attempt++)
+                            {
+                                root = uia.ElementFromHandle(window.Handle);
+                                if (root == IntPtr.Zero)
+                                {
+                                    break;
+                                }
+
+                                elements = UiaClient.FindAllBuildCache(
+                                    root,
+                                    TreeScope.TreeScope_Descendants,
+                                    targetCondition,
+                                    windowCache);
+                                if (elements == IntPtr.Zero)
+                                {
+                                    break;
+                                }
+
+                                count = UiaClient.GetArrayLength(elements);
+                                if (count > 0 || attempt > 0 || !IsChromiumWindow(window))
+                                {
+                                    break;
+                                }
+
+                                // Chromium can return an empty tree right after the window appears; retry once on this worker.
+                                if (DebugLog.Enabled)
+                                {
+                                    DebugLog.Write($"Chromium window 0x{window.Handle.ToInt64():X} returned no elements; retrying after {ChromiumRetryDelayMs} ms");
+                                }
+
+                                ComRelease.Release(elements);
+                                elements = IntPtr.Zero;
+                                ComRelease.Release(root);
+                                root = IntPtr.Zero;
+                                Thread.Sleep(ChromiumRetryDelayMs);
+                                ct.ThrowIfCancellationRequested();
+                            }
+
+                            if (root == IntPtr.Zero || elements == IntPtr.Zero)
                             {
                                 continue;
                             }
 
-                            elements = UiaClient.FindAllBuildCache(
-                                root,
-                                TreeScope.TreeScope_Descendants,
-                                targetCondition,
-                                isExplorer && explorerCache != IntPtr.Zero ? explorerCache : cache);
-                            if (elements == IntPtr.Zero)
-                            {
-                                continue;
-                            }
-
-                            var count = UiaClient.GetArrayLength(elements);
                             for (var i = 0; i < count; i++)
                             {
                                 if ((i & 0x1F) == 0)
@@ -357,7 +399,7 @@ internal sealed class UiaScanner
         _ => "Other",
     };
 
-    private static List<WindowEntry> EnumerateWindows(IntPtr foregroundHwnd, AppSettings settings, PixelRect virtualScreen)
+    private List<WindowEntry> EnumerateWindows(IntPtr foregroundHwnd, AppSettings settings, PixelRect virtualScreen)
     {
         var windows = new List<WindowEntry>();
         var occluders = new List<PixelRect>();
@@ -380,6 +422,16 @@ internal sealed class UiaScanner
                 var bounds = new PixelRect(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top);
                 if (bounds.Width < 8 || bounds.Height < 8 || !bounds.Intersects(virtualScreen))
                 {
+                    return true;
+                }
+
+                if (_quarantine.IsQuarantined(hwnd.ToInt64(), Environment.TickCount64))
+                {
+                    if (DebugLog.Enabled)
+                    {
+                        DebugLog.Write($"Scan skipped quarantined window 0x{hwnd.ToInt64():X} class={NativeMethods.GetClassName(hwnd)}");
+                    }
+
                     return true;
                 }
 
@@ -417,7 +469,8 @@ internal sealed class UiaScanner
                     return true;
                 }
 
-                var processName = ProcessNames.GetName((int)pid);
+                var appPid = ProcessResolver.ResolveAppProcessId(hwnd, (int)pid);
+                var processName = ProcessNames.GetName(appPid);
                 if (settings.ShouldSkipProcess(processName))
                 {
                     return true;
@@ -429,7 +482,7 @@ internal sealed class UiaScanner
                     return true;
                 }
 
-                windows.Add(new WindowEntry(hwnd, currentZ, className, hwnd == foregroundHwnd));
+                windows.Add(new WindowEntry(hwnd, currentZ, className, hwnd == foregroundHwnd, processName));
             }
             catch
             {
@@ -484,5 +537,9 @@ internal sealed class UiaScanner
         return null;
     }
 
-    private sealed record WindowEntry(IntPtr Handle, int ZOrder, string ClassName, bool IsForeground);
+    private static bool IsChromiumWindow(WindowEntry window) =>
+        window.ClassName is "Chrome_WidgetWin_1" or "Chrome_WidgetWin_0"
+        || window.ProcessName is "chrome" or "msedge" or "msedgewebview2" or "electron" or "webview2";
+
+    private sealed record WindowEntry(IntPtr Handle, int ZOrder, string ClassName, bool IsForeground, string ProcessName);
 }
