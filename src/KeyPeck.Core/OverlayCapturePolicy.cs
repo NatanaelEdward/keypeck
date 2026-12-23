@@ -74,7 +74,8 @@ public static class OverlayCapturePolicy
                 || keymap.MatchesGridKey(virtualKey, modifiers),
             OverlayMode.Grid => IsLabelKey(keymap, virtualKey)
                 || virtualKey is VirtualKeys.Back or VirtualKeys.Escape,
-            OverlayMode.Nudge => keymap.MatchesNudgeKey(virtualKey, modifiers, out _)
+            OverlayMode.Nudge => IsLabelKey(keymap, virtualKey)
+                || keymap.MatchesNudgeKey(virtualKey, modifiers, out _)
                 || virtualKey is VirtualKeys.R or VirtualKeys.Return or VirtualKeys.Space
                     or VirtualKeys.Back or VirtualKeys.Escape,
             _ => false,

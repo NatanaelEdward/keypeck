@@ -6,6 +6,10 @@ public class ShortcutStateMachineTests
 {
     private const int VkA = 0x41;
     private const int VkC = 0x43;
+    private const int VkD = 0x44;
+    private const int VkM = 0x4D;
+    private const int VkN = 0x4E;
+    private const int VkS = 0x53;
     private const int VkX = 0x58;
     private const int VkGermanSemicolon = 0xBC;
     private const long Fg = 0x1234;
@@ -1796,6 +1800,100 @@ public class ShortcutStateMachineTests
         var plain = KeyDown(plainMachine, VkGermanSemicolon, ctx);
         Assert.Equal(HookDisposition.PassThrough, plain.Disposition);
         Assert.True(plain.CancelOverlay);
+    }
+
+    [Theory]
+    [InlineData(VkS)]
+    [InlineData(VkA)]
+    [InlineData(VkD)]
+    [InlineData(VkM)]
+    [InlineData(VkN)]
+    public void OverlayNudge_WithKeymap_RoutesSubgridLabelsAndCycleKeysAsOverlayKey(int vk)
+    {
+        var ctx = Ctx(
+            overlay: OverlayMode.Nudge,
+            keymap: Keymap.UsDefault,
+            typingGuard: ThrowBool,
+            unconditional: ThrowBool);
+        var machine = new ShortcutStateMachine();
+
+        var decision = KeyDown(machine, vk, ctx);
+
+        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
+        Assert.Equal(ShortcutAction.OverlayKey, decision.Action);
+        Assert.Equal(vk, decision.OverlayVirtualKey);
+        Assert.Equal(ModifierKeys.None, decision.OverlayModifiers);
+        Assert.False(decision.CancelOverlay);
+    }
+
+    [Fact]
+    public void OverlayNudge_WithKeymap_ShiftedLabelRoutesWithShiftModifier()
+    {
+        var ctx = Ctx(
+            overlay: OverlayMode.Nudge,
+            keymap: Keymap.UsDefault,
+            typingGuard: ThrowBool,
+            unconditional: ThrowBool);
+        var machine = new ShortcutStateMachine();
+        Press(machine, VirtualKeys.LShift, ctx);
+
+        var decision = KeyDown(machine, VkD, ctx);
+
+        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
+        Assert.Equal(ShortcutAction.OverlayKey, decision.Action);
+        Assert.Equal(VkD, decision.OverlayVirtualKey);
+        Assert.Equal(ModifierKeys.Shift, decision.OverlayModifiers);
+        Assert.False(decision.CancelOverlay);
+    }
+
+    [Fact]
+    public void OverlayNudge_WithKeymap_CtrlLabelCancelsAndPassesThrough()
+    {
+        var ctx = Ctx(
+            overlay: OverlayMode.Nudge,
+            keymap: Keymap.UsDefault,
+            typingGuard: ThrowBool,
+            unconditional: ThrowBool);
+        var machine = new ShortcutStateMachine();
+        Press(machine, VirtualKeys.LCtrl, ctx);
+
+        var decision = KeyDown(machine, VkD, ctx);
+
+        Assert.Equal(HookDisposition.PassThrough, decision.Disposition);
+        Assert.Equal(ShortcutAction.None, decision.Action);
+        Assert.True(decision.CancelOverlay);
+    }
+
+    [Theory]
+    [InlineData(VirtualKeys.Left)]
+    [InlineData(VirtualKeys.Up)]
+    [InlineData(VirtualKeys.Right)]
+    [InlineData(VirtualKeys.Down)]
+    [InlineData(VirtualKeys.H)]
+    [InlineData(VirtualKeys.J)]
+    [InlineData(VirtualKeys.K)]
+    [InlineData(VirtualKeys.L)]
+    [InlineData(VirtualKeys.R)]
+    [InlineData(VirtualKeys.Return)]
+    [InlineData(VirtualKeys.Space)]
+    [InlineData(VirtualKeys.Back)]
+    [InlineData(VirtualKeys.Escape)]
+    public void OverlayNudge_WithKeymap_FixedNudgeKeysRouteAsOverlayKey(int vk)
+    {
+        var ctx = Ctx(
+            overlay: OverlayMode.Nudge,
+            keymap: Keymap.UsDefault,
+            typingGuard: ThrowBool,
+            unconditional: ThrowBool);
+        var machine = new ShortcutStateMachine();
+
+        var decision = KeyDown(machine, vk, ctx);
+
+        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
+        Assert.Equal(ShortcutAction.OverlayKey, decision.Action);
+        Assert.Equal(vk, decision.OverlayVirtualKey);
+        Assert.Equal(ModifierKeys.None, decision.OverlayModifiers);
+        Assert.False(decision.CancelOverlay);
     }
 
     private static void AssertGlobalsPassThrough(ContextDecision decision)

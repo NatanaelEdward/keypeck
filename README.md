@@ -80,7 +80,7 @@ Press the grid key (`;`, using the active layout's semicolon key; on German QWER
 | `Backspace` | In nudge mode, go back to the grid (leaving the subgrid). In grid mode, delete a typed character; cancels if empty. |
 | `Esc` | Cancel. |
 
-Nudge mode shows a small HUD reading `M{monitor} {cell} {x},{y}` (for example `M1 ss 56,49`) with a crosshair over the selected cell. The subgrid labels `sadfewcpg` avoid the nudge direction letters `h/j/k/l`, right-click `R`, monitor cycle `n`/`m`, and `Backspace`, so typing them never collides with movement or clicks. One subgrid level is shown, not recursive levels. With `SubgridInNudge` set to `false`, nudge mode keeps the HUD but shows no subgrid or crosshair.
+Nudge mode shows a small HUD reading `M{monitor} {cell} {x},{y}` (for example `M1 ss 56,49`) with a crosshair over the selected cell. The subgrid labels `sadfewcpg` avoid the nudge direction letters `h/j/k/l`, right-click `R`, monitor cycle `n`/`m`, and `Backspace`, so typing them never collides with movement or clicks. The keyboard-hook capture policy routes all letter labels in nudge mode through the session keymap, so subgrid labels and `n`/`m` reach the nudge controller; Ctrl/Win/AltGr combinations pass through and cancel, and unknown non-letter keys cancel. One subgrid level is shown, not recursive levels. With `SubgridInNudge` set to `false`, nudge mode keeps the HUD but shows no subgrid or crosshair.
 
 When Windows high contrast is on, overlays switch from the yellow theme to the system highlight/highlight-text/window-text colors, so badges stay readable. The `BadgeScale` setting (0.8–2.0, default 1.0) scales badge geometry, fonts, borders, grid lines, crosshair, and the HUD together with the monitor's DPI. With `OnlyForeground` set to `true`, hint scans label only the foreground window; the taskbar is scanned only when it is the foreground window, and desktop icons only when the desktop shell is in the foreground.
 
@@ -191,13 +191,12 @@ Accessibility goes through raw COM `IUIAutomation` with cached properties only, 
 - **New settings need JSON for now.** The Settings window still edits only triggers, browser/extra skip lists, and Start with Windows. Profiles, per-action toggles, custom triggers, per-app modes, screen-reader auto-pause, grid subgrid/HUD, high contrast, badge scale, foreground-only scanning, the debug-log setting, and the tray's Skip this app are wired; the Settings UI for them is Phase 1B-2. Skip this app has no undo in the UI yet.
 - **The build is unsigned.** Running it locally is fine. Downloaded copies may trigger SmartScreen, and antivirus tools sometimes flag global keyboard hooks.
 - **Multi-monitor is only partly live-tested.** Monitor cycling (`n` in grid/nudge, `m` in nudge) was live-checked on a single display only (same-monitor re-render and switch to grid); cycling order across real monitors and HUD monitor numbers above `M1` still need a multi-monitor pass. Mixed-DPI multi-monitor setups are untested; the overlay is per-monitor and DPI-aware, but it has only been tested on one 1920×1080 display at 125%.
-- **Nudge subgrid key routing is incomplete in the hook path.** The overlay capture policy currently routes only nudge movement and click keys in nudge mode, so subgrid label letters (`sadfewcpg`) and `n`/`m` in nudge pass through and cancel the session instead of reaching the controller; grid-mode `n` and normal label typing work, and the controller behavior was exercised by direct calls in the live harness. This needs a fix in the overlay capture policy.
 - **Some combinations are still unverified.** Local Phase 1A/1B-1 checks used Debug/JIT builds, controlled child windows, synthetic hook input, and fake layouts in Core tests; real non-US/CJK layouts (German, AZERTY, Russian), real IME/Filter Keys/screen-reader/elevated states, real fullscreen games, and the .NET 10 NativeAOT publish still need a Windows CI or real-machine pass. Sticky Keys detection and a controlled fullscreen-cover window were live-triggered in Phase 1A and restored. In Phase 1B-1, high contrast was validated from probed system colors and direct palette rendering, not an actual Windows high-contrast session; desktop icons under `OnlyForeground` were verified with a synthetic desktop shell because the active window covered the real icons; scan timeout/busy fallback notices were not forced live (they share the helper verified through the zero-target fallback); and the full app was not launched with the tray/hook. The memory table predates the .NET 10 move; .NET 10 NativeAOT measurements are pending.
 - **No network, no telemetry.** Debug logging is off by default and does no file I/O on the keyboard hook. Set `KEYPECK_DEBUG=1` or `"DebugLog": true` in `settings.json` for a queued debug log at `%TEMP%\KeyPeck-debug.log` (bounded queue, drops oldest lines under load, flushed on exit; it records overlay key codes, process names, and action traces). The environment variable forces logging on even when `DebugLog` is `false`. When logging is enabled only by the setting, the startup "Session notification registered" line can be missing because it is written before the setting is applied.
 
 ## Development
 
-Requires the .NET 10 SDK (`net10.0-windows`). The Core suite has 806 xUnit tests.
+Requires the .NET 10 SDK (`net10.0-windows`). The Core suite has 843 xUnit tests.
 
 ```powershell
 dotnet test KeyPeck.sln --nologo
@@ -211,7 +210,7 @@ Projects:
 
 - `src/KeyPeck.Core` — label matching, grid/subgrid layout and nudge HUD layout, overlay theme/metrics, badge placement, profiles/settings migration and storage, key chords/layout resolver/keymap, context policy/detectors, shortcut/overlay/session state machines, typing-guard/focus-blur/target policies, input focus picking, UIA quarantine, process cache policy, and replay/log queues.
 - `src/KeyPeck` — Win32 tray app: hooks, typing guard with context detection, Windows keyboard-layout adapter, raw COM UIA scanner, action executor, layered overlay, controller, tray with Skip this app, settings window.
-- `tests/KeyPeck.Core.Tests` - xUnit tests for Core (806 tests).
+- `tests/KeyPeck.Core.Tests` - xUnit tests for Core (843 tests).
 
 Design notes live in [docs/design.md](docs/design.md).
 

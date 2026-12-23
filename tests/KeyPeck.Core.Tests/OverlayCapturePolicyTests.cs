@@ -7,9 +7,16 @@ public class OverlayCapturePolicyTests
     private const int VkA = 0x41;
     private const int VkB = 0x42;
     private const int VkC = 0x43;
+    private const int VkD = 0x44;
     private const int VkE = 0x45;
+    private const int VkF = 0x46;
+    private const int VkG = 0x47;
     private const int VkH = 0x48;
     private const int VkM = 0x4D;
+    private const int VkN = 0x4E;
+    private const int VkP = 0x50;
+    private const int VkS = 0x53;
+    private const int VkW = 0x57;
     private const int VkY = 0x59;
     private const int VkZ = 0x5A;
     private const int VkGermanSemicolon = 0xBC;
@@ -206,9 +213,63 @@ public class OverlayCapturePolicyTests
     [InlineData(VirtualKeys.F)]
     [InlineData(VirtualKeys.G)]
     [InlineData(VirtualKeys.I)]
-    public void Nudge_PlainLettersOutsideHjkl_CancelAndPassThrough(int vk)
+    public void Nudge_PlainLettersOutsideHjkl_KeymapRoutes_LegacyNullCancels(int vk)
     {
+        Assert.Equal(OverlayKeyRoute.SuppressAndRoute, Route(vk, OverlayMode.Nudge, keymap: Keymap.UsDefault));
         Assert.Equal(OverlayKeyRoute.PassThroughAndCancel, Route(vk, OverlayMode.Nudge));
+    }
+
+    [Theory]
+    [InlineData(VkS)]
+    [InlineData(VkA)]
+    [InlineData(VkD)]
+    [InlineData(VkF)]
+    [InlineData(VkE)]
+    [InlineData(VkW)]
+    [InlineData(VkC)]
+    [InlineData(VkP)]
+    [InlineData(VkG)]
+    [InlineData(VkN)]
+    [InlineData(VkM)]
+    public void Nudge_SubgridLabelsAndCycleKeys_RouteWithKeymap(int vk)
+    {
+        foreach (var modifiers in new[]
+        {
+            ModifierKeys.None,
+            ModifierKeys.Shift,
+            ModifierKeys.Alt,
+            ModifierKeys.Shift | ModifierKeys.Alt,
+        })
+        {
+            Assert.Equal(
+                OverlayKeyRoute.SuppressAndRoute,
+                Route(vk, OverlayMode.Nudge, modifiers, keymap: Keymap.UsDefault));
+        }
+    }
+
+    [Theory]
+    [InlineData(VkS)]
+    [InlineData(VkD)]
+    [InlineData(VkN)]
+    [InlineData(VkM)]
+    public void Nudge_KeymapCtrlWinAltGrLetter_CancelsAndPassesThrough(int vk)
+    {
+        foreach (var modifiers in new[] { ModifierKeys.Ctrl, ModifierKeys.Win, ModifierKeys.AltGr })
+        {
+            Assert.Equal(
+                OverlayKeyRoute.PassThroughAndCancel,
+                Route(vk, OverlayMode.Nudge, modifiers, keymap: Keymap.UsDefault));
+        }
+    }
+
+    [Theory]
+    [InlineData(VirtualKeys.Tab)]
+    [InlineData(VkGermanSemicolon)]
+    public void Nudge_KeymapNonLetterKeys_CancelAndPassThrough(int vk)
+    {
+        Assert.Equal(
+            OverlayKeyRoute.PassThroughAndCancel,
+            Route(vk, OverlayMode.Nudge, keymap: Keymap.UsDefault));
     }
 
     [Fact]
@@ -322,8 +383,9 @@ public class OverlayCapturePolicyTests
             Assert.Equal(OverlayKeyRoute.SuppressAndRoute, Route(VirtualKeys.Left, OverlayMode.Nudge, modifiers, keymap: GermanKeymap));
         }
 
-        Assert.Equal(OverlayKeyRoute.PassThroughAndCancel, Route(VkA, OverlayMode.Nudge, keymap: GermanKeymap));
-        Assert.Equal(OverlayKeyRoute.PassThroughAndCancel, Route(VkY, OverlayMode.Nudge, keymap: GermanKeymap));
+        Assert.Equal(OverlayKeyRoute.SuppressAndRoute, Route(VkA, OverlayMode.Nudge, keymap: GermanKeymap));
+        Assert.Equal(OverlayKeyRoute.SuppressAndRoute, Route(VkY, OverlayMode.Nudge, keymap: GermanKeymap));
+        Assert.Equal(OverlayKeyRoute.PassThroughAndCancel, Route(VirtualKeys.Tab, OverlayMode.Nudge, keymap: GermanKeymap));
     }
 
     [Fact]
@@ -378,7 +440,8 @@ public class OverlayCapturePolicyTests
             OverlayKeyRoute.SuppressAndRoute,
             Route(VirtualKeys.J, OverlayMode.Nudge, ModifierKeys.Alt, keymap: RussianKeymap));
         Assert.Equal(OverlayKeyRoute.SuppressAndRoute, Route(VirtualKeys.Left, OverlayMode.Nudge, keymap: RussianKeymap));
-        Assert.Equal(OverlayKeyRoute.PassThroughAndCancel, Route(VkA, OverlayMode.Nudge, keymap: RussianKeymap));
+        Assert.Equal(OverlayKeyRoute.SuppressAndRoute, Route(VkA, OverlayMode.Nudge, keymap: RussianKeymap));
+        Assert.Equal(OverlayKeyRoute.PassThroughAndCancel, Route(VirtualKeys.Tab, OverlayMode.Nudge, keymap: RussianKeymap));
         Assert.Equal(OverlayKeyRoute.PassThroughAndCancel, Route(VirtualKeys.Tab, OverlayMode.Hints, keymap: RussianKeymap));
     }
 
