@@ -27,6 +27,8 @@ internal sealed class TypingGuard : IDisposable
     private readonly NativeMethods.WinEventProc _winEventProc;
     private IntPtr _focusHook;
     private IntPtr _foregroundHook;
+    private IntPtr _systemHook;
+    private IntPtr _locationHook;
     private bool _disposed;
 
     public TypingGuard(Func<AppSettings> getSettings)
@@ -48,11 +50,30 @@ internal sealed class TypingGuard : IDisposable
             0,
             0,
             NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
-        var eventsAvailable = _focusHook != IntPtr.Zero && _foregroundHook != IntPtr.Zero;
+        _systemHook = NativeMethods.SetWinEventHook(
+            NativeMethods.EVENT_SYSTEM_MOVESIZESTART,
+            NativeMethods.EVENT_SYSTEM_MINIMIZEEND,
+            IntPtr.Zero,
+            _winEventProc,
+            0,
+            0,
+            NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
+        _locationHook = NativeMethods.SetWinEventHook(
+            NativeMethods.EVENT_OBJECT_LOCATIONCHANGE,
+            NativeMethods.EVENT_OBJECT_LOCATIONCHANGE,
+            IntPtr.Zero,
+            _winEventProc,
+            0,
+            0,
+            NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
+        var eventsAvailable = _focusHook != IntPtr.Zero
+            && _foregroundHook != IntPtr.Zero
+            && _systemHook != IntPtr.Zero
+            && _locationHook != IntPtr.Zero;
         _monitor = new FocusMonitor(getSettings, eventsAvailable, () => ForegroundChanged?.Invoke());
         if (DebugLog.Enabled)
         {
-            DebugLog.Write($"TypingGuard hooks focus={_focusHook} foreground={_foregroundHook}");
+            DebugLog.Write($"TypingGuard hooks focus={_focusHook} foreground={_foregroundHook} system={_systemHook} location={_locationHook}");
         }
     }
 
@@ -76,6 +97,18 @@ internal sealed class TypingGuard : IDisposable
         {
             NativeMethods.UnhookWinEvent(_foregroundHook);
             _foregroundHook = IntPtr.Zero;
+        }
+
+        if (_systemHook != IntPtr.Zero)
+        {
+            NativeMethods.UnhookWinEvent(_systemHook);
+            _systemHook = IntPtr.Zero;
+        }
+
+        if (_locationHook != IntPtr.Zero)
+        {
+            NativeMethods.UnhookWinEvent(_locationHook);
+            _locationHook = IntPtr.Zero;
         }
 
         _monitor.Dispose();
@@ -120,8 +153,9 @@ internal sealed class TypingGuard : IDisposable
         var foreground = NativeMethods.GetForegroundWindow();
         var snapshot = _monitor.Snapshot;
         if (snapshot?.Context is { } context
-            && TypingGuardPolicy.IsSnapshotFresh(
+            && TypingGuardPolicy.IsSnapshotUsable(
                 snapshot.Foreground == foreground,
+                LayoutMatches(snapshot, foreground),
                 snapshot.Version == _monitor.Version,
                 Environment.TickCount64 - snapshot.Ticks,
                 SnapshotMaxAgeMs))
@@ -148,8 +182,9 @@ internal sealed class TypingGuard : IDisposable
             var foreground = NativeMethods.GetForegroundWindow();
             var snapshot = _monitor.Snapshot;
             if (snapshot?.Keymap is { } keymap
-                && TypingGuardPolicy.IsSnapshotFresh(
+                && TypingGuardPolicy.IsSnapshotUsable(
                     snapshot.Foreground == foreground,
+                    LayoutMatches(snapshot, foreground),
                     snapshot.Version == _monitor.Version,
                     Environment.TickCount64 - snapshot.Ticks,
                     SnapshotMaxAgeMs))
@@ -270,6 +305,34 @@ internal sealed class TypingGuard : IDisposable
     {
         try
         {
+            if (eventType == NativeMethods.EVENT_OBJECT_LOCATIONCHANGE)
+            {
+                if (idObject != NativeMethods.OBJID_WINDOW
+                    || idChild != NativeMethods.CHILDID_SELF
+                    || hwnd == IntPtr.Zero
+                    || hwnd != NativeMethods.GetForegroundWindow())
+                {
+                    return;
+                }
+
+                _monitor.NotifyChanged();
+                return;
+            }
+
+            if (eventType is NativeMethods.EVENT_SYSTEM_MOVESIZEEND
+                or NativeMethods.EVENT_SYSTEM_MINIMIZESTART
+                or NativeMethods.EVENT_SYSTEM_MINIMIZEEND)
+            {
+                _monitor.NotifyChanged();
+                return;
+            }
+
+            if (eventType != NativeMethods.EVENT_SYSTEM_FOREGROUND
+                && eventType != NativeMethods.EVENT_OBJECT_FOCUS)
+            {
+                return;
+            }
+
             if (eventType != NativeMethods.EVENT_SYSTEM_FOREGROUND && hwnd != IntPtr.Zero)
             {
                 var foreground = NativeMethods.GetForegroundWindow();
@@ -311,8 +374,23 @@ internal sealed class TypingGuard : IDisposable
         return NativeMethods.GetGUIThreadInfo(threadId, ref info) ? info.hwndFocus : IntPtr.Zero;
     }
 
+    private static bool LayoutMatches(FocusState snapshot, IntPtr foreground)
+    {
+        if (foreground == IntPtr.Zero)
+        {
+            return snapshot.Hkl == 0 && snapshot.HostedThreadId == 0;
+        }
+
+        return LayoutMatches(snapshot, NativeMethods.GetWindowThreadProcessId(foreground, out _));
+    }
+
     private static bool LayoutMatches(FocusState snapshot, uint threadId)
     {
+        if (threadId == 0)
+        {
+            return snapshot.Hkl == 0 && snapshot.HostedThreadId == 0;
+        }
+
         if (snapshot.Hkl != NativeMethods.GetKeyboardLayout(threadId).ToInt64())
         {
             return false;
@@ -813,6 +891,7 @@ internal sealed class TypingGuard : IDisposable
                 var threadId = NativeMethods.GetWindowThreadProcessId(foreground, out var framePid);
                 if (framePid == Environment.ProcessId)
                 {
+                    var ownHkl = GetThreadHkl(threadId);
                     return new FocusState(
                         foreground,
                         IntPtr.Zero,
@@ -822,10 +901,11 @@ internal sealed class TypingGuard : IDisposable
                         true,
                         false,
                         FocusKind.Unknown,
+                        Hkl: ownHkl.ToInt64(),
                         Context: CreateContext(settings),
                         Keymap: CreateKeymap(
                             settings,
-                            threadId != 0 ? WindowsKeyboardLayout.ForThread(threadId) : WindowsKeyboardLayout.UsFallback));
+                            ownHkl != IntPtr.Zero ? WindowsKeyboardLayout.ForHkl(ownHkl) : WindowsKeyboardLayout.UsFallback));
                 }
 
                 var focusHwnd = GetFocusHwnd(threadId);

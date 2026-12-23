@@ -116,7 +116,7 @@ internal static class SettingsWindow
             IdExtra);
 
         _validation = CreateStatic(string.Empty, 16, 338, 432, 20);
-        CreateStatic("j/k or Alt+J/K scroll, gi focus input, H/L back/forward. Ctrl+Alt+F12 pauses. Shift+label right-clicks, Alt+label single-clicks.", 16, 362, 432, 34);
+        CreateStatic("Ctrl+Alt+F12 pauses. Safe profile passes j/k, Alt+J/K, gi, H/L through; Full profile runs those when enabled. Tray > Skip this app skips the current app. Shift+label right-clicks, Alt+label single-clicks.", 16, 362, 432, 44);
         CreateControl("BUTTON", "Save", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.BS_DEFPUSHBUTTON, 270, 412, 84, 28, IdSave);
         CreateControl("BUTTON", "Cancel", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP, 362, 412, 84, 28, IdCancel);
 
@@ -260,21 +260,22 @@ internal static class SettingsWindow
 
     private static void Save()
     {
-        var shiftF = GetCheck(_shiftFCheck);
-        var altSemicolon = GetCheck(_altSemicolonCheck);
         var length = NativeMethods.GetWindowTextLengthW(_extraBox);
         var builder = new StringBuilder(Math.Max(0, length) + 2);
         NativeMethods.GetWindowTextW(_extraBox, builder, builder.Capacity);
         var lines = builder.ToString().Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
 
-        var updated = _current?.Clone() ?? new AppSettings();
-        updated.UseShiftF = shiftF;
-        updated.UseAltSemicolon = altSemicolon;
-        updated.SkipBrowsers = GetCheck(_skipBrowsersCheck);
-        updated.ExtraSkippedProcesses = AppSettings.NormalizeProcesses(lines);
+        var ui = new AppSettings
+        {
+            UseShiftF = GetCheck(_shiftFCheck),
+            UseAltSemicolon = GetCheck(_altSemicolonCheck),
+            SkipBrowsers = GetCheck(_skipBrowsersCheck),
+            ExtraSkippedProcesses = AppSettings.NormalizeProcesses(lines),
+        };
+        var updated = SettingsMerge.ApplyUiFields(_current ?? new AppSettings(), ui);
         if (!updated.HasEnabledTrigger)
         {
-            NativeMethods.SetWindowTextW(_validation, "Enable at least one trigger (Shift+F or Alt+;).");
+            NativeMethods.SetWindowTextW(_validation, "Enable at least one valid trigger (built-in or custom).");
             return;
         }
 

@@ -207,6 +207,26 @@ public class TypingGuardPolicyTests
     }
 
     [Fact]
+    public void IsSnapshotUsable_LayoutMismatch_IsRejectedEvenWhenVersionCurrent()
+    {
+        Assert.False(TypingGuardPolicy.IsSnapshotUsable(true, layoutMatches: false, versionMatches: true, ageMs: 0));
+        Assert.False(TypingGuardPolicy.IsSnapshotUsable(true, layoutMatches: false, versionMatches: false, ageMs: 0));
+        Assert.False(TypingGuardPolicy.IsSnapshotUsable(true, layoutMatches: false, versionMatches: true, ageMs: 60_000));
+    }
+
+    [Fact]
+    public void IsSnapshotUsable_RequiresForegroundAndLayoutAndFreshness()
+    {
+        Assert.True(TypingGuardPolicy.IsSnapshotUsable(true, true, true, 60_000));
+        Assert.True(TypingGuardPolicy.IsSnapshotUsable(true, true, false, 0));
+        Assert.True(TypingGuardPolicy.IsSnapshotUsable(true, true, false, 1500));
+        Assert.False(TypingGuardPolicy.IsSnapshotUsable(true, true, false, 1501));
+        Assert.False(TypingGuardPolicy.IsSnapshotUsable(false, true, true, 0));
+        Assert.True(TypingGuardPolicy.IsSnapshotUsable(true, true, false, 200, maxAgeMs: 200));
+        Assert.False(TypingGuardPolicy.IsSnapshotUsable(true, true, false, 201, maxAgeMs: 200));
+    }
+
+    [Fact]
     public void FocusSnapshot_ContextDefaultsToNull()
     {
         var snapshot = new FocusSnapshot(FocusKind.Edit, null);

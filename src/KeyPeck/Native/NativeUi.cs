@@ -27,6 +27,7 @@ internal static partial class NativeMethods
     public const uint WM_CLOSE = 0x0010;
     public const uint WM_QUERYENDSESSION = 0x0011;
     public const uint WM_ENDSESSION = 0x0016;
+    public const uint WM_SETTINGCHANGE = 0x001A;
     public const uint WM_ERASEBKGND = 0x0014;
     public const uint WM_MOUSEACTIVATE = 0x0021;
     public const uint WM_SETFONT = 0x0030;

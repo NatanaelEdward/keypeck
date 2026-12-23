@@ -94,6 +94,7 @@ internal sealed class App : IDisposable
         _hook.SetFallbackKeymap(_fallbackKeymap);
         _hook.ShiftFTriggered += () => _controller?.RequestHintMode();
         _hook.AltSemicolonTriggered += () => _controller?.RequestHintMode();
+        _hook.CustomTriggered += () => _controller?.RequestHintMode();
         _hook.PauseHotkeyTriggered += () => _dispatcher.Post(TogglePause);
         _hook.CancelRequested += () => _controller?.RequestCancel();
         _hook.OverlayKeyDown += (vk, shift, alt) => _controller?.HandleHookKey(vk, shift, alt);
@@ -246,6 +247,12 @@ internal sealed class App : IDisposable
                 return IntPtr.Zero;
             }
 
+            if (!app._shuttingDown && msg == NativeMethods.WM_SETTINGCHANGE)
+            {
+                app._typingGuard?.Refresh();
+                return IntPtr.Zero;
+            }
+
             if (!app._shuttingDown && LifecyclePolicy.IsResume((int)msg, wParam.ToInt64()))
             {
                 app.OnResumed(msg);
@@ -369,13 +376,14 @@ internal sealed class App : IDisposable
             _settings,
             updated =>
             {
-                if (!SaveSettings(updated))
+                var merged = SettingsMerge.ApplyUiFields(_settings, updated);
+                if (!SaveSettings(merged))
                 {
                     return false;
                 }
 
-                ApplySettings(updated);
-                _tray?.SetSkipBrowsers(updated.SkipBrowsers);
+                ApplySettings(merged);
+                _tray?.SetSkipBrowsers(merged.SkipBrowsers);
                 return true;
             },
             static () => { });
@@ -460,15 +468,21 @@ internal sealed class App : IDisposable
             _hwnd,
             "Shift+F (when not typing in a text field) or Alt+; shows hint labels on clickable things. " +
             "In a text field, Esc leaves the field so Shift+F works; Esc still reaches the app first.\n\n" +
-            "Outside hints: j and k scroll, or Alt+J and Alt+K scroll even while typing in a text field. g then i focuses the first text input, H goes back, L goes forward.\n\n" +
+            "Outside hints, the global Vim keys only work in the Full profile and when that action is enabled: " +
+            "j and k scroll, Alt+J and Alt+K scroll even while typing in a text field, g then i focuses the first text input, " +
+            "H goes back, and L goes forward. New installs start in the Safe profile, where those keys pass through to the app; " +
+            "existing settings files keep Full. Edit settings.json to switch profiles or turn actions on and off.\n\n" +
             "Type a label to click it. Hold Shift while typing the label to right-click instead, or hold Alt to single-click (selects a file instead of opening it). Esc cancels. Backspace removes a typed character.\n\n" +
             "Press ; while hints are up, or when nothing is found, to switch to grid mode. " +
             "Type the cell label, nudge with arrow keys or h/j/k/l (Shift = 50 px, Alt = 1 px), " +
             "then Enter or Space to click, or press R (or Shift+Enter/Space) to right-click. Backspace returns to the grid.\n\n" +
-            "Ctrl+Alt+F12 pauses or resumes hints, even while hints or the grid are open. The tray menu also has Pause, Skip browsers, Settings, and Quit.\n\n" +
+            "Ctrl+Alt+F12 pauses or resumes hints, even while hints or the grid are open. " +
+            "The tray menu also has Pause, Skip browsers, Skip this app, Settings, and Quit. " +
+            "Skip this app blocks every KeyPeck key in that app and leaves its windows out of hints; " +
+            "remove it from PerAppModes in settings.json to undo.\n\n" +
             "Web browsers are skipped by default so your Vimium extension keeps handling web pages. " +
             "Uncheck \"Skip web browsers\" in Settings to label browser controls with this app too.\n\n" +
-            "If Shift+F misfires in an app, add its process name to the skip list in Settings, " +
+            "If Shift+F misfires in an app, use the tray's Skip this app (or add its process name in Settings), " +
             "or turn off Shift+F and use Alt+; instead.",
             "KeyPeck - How to use",
             NativeMethods.MB_OK | NativeMethods.MB_ICONINFORMATION | NativeMethods.MB_SETFOREGROUND);

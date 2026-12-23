@@ -54,12 +54,19 @@ internal static partial class NativeMethods
     public const int VK_F12 = 0x7B;
 
     public const uint SPI_GETFILTERKEYS = 0x0032;
-    public const uint SPI_GETSTICKYKEYS = 0x0036;
+    public const uint SPI_GETSTICKYKEYS = 0x003A;
     public const uint FKF_FILTERKEYSON = 0x00000001;
     public const uint SKF_STICKYKEYSON = 0x00000001;
 
     public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    public const uint EVENT_SYSTEM_MOVESIZESTART = 0x000A;
+    public const uint EVENT_SYSTEM_MOVESIZEEND = 0x000B;
+    public const uint EVENT_SYSTEM_MINIMIZESTART = 0x0016;
+    public const uint EVENT_SYSTEM_MINIMIZEEND = 0x0017;
     public const uint EVENT_OBJECT_FOCUS = 0x8005;
+    public const uint EVENT_OBJECT_LOCATIONCHANGE = 0x800B;
+    public const int OBJID_WINDOW = 0;
+    public const int CHILDID_SELF = 0;
     public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
     public const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
 
@@ -509,11 +516,16 @@ internal static partial class NativeMethods
         try
         {
             var sticky = new STICKYKEYS { cbSize = 8 };
-            var stickyOk = SystemParametersInfoW(SPI_GETSTICKYKEYS, 0, ref sticky, 0);
+            var stickyOk = SystemParametersInfoW(SPI_GETSTICKYKEYS, sticky.cbSize, ref sticky, 0);
             if (!stickyOk)
             {
+                var firstError = Marshal.GetLastWin32Error();
                 sticky = new STICKYKEYS { cbSize = 28 };
-                stickyOk = SystemParametersInfoW(SPI_GETSTICKYKEYS, 0, ref sticky, 0);
+                stickyOk = SystemParametersInfoW(SPI_GETSTICKYKEYS, sticky.cbSize, ref sticky, 0);
+                if (!stickyOk && DebugLog.Enabled)
+                {
+                    DebugLog.Write($"SPI_GETSTICKYKEYS failed error={firstError}/{Marshal.GetLastWin32Error()}");
+                }
             }
 
             if (stickyOk && (sticky.dwFlags & SKF_STICKYKEYSON) != 0)
@@ -522,8 +534,13 @@ internal static partial class NativeMethods
             }
 
             var filter = new FILTERKEYS { cbSize = 24 };
-            return SystemParametersInfoW(SPI_GETFILTERKEYS, 0, ref filter, 0)
-                && (filter.dwFlags & FKF_FILTERKEYSON) != 0;
+            var filterOk = SystemParametersInfoW(SPI_GETFILTERKEYS, filter.cbSize, ref filter, 0);
+            if (!filterOk && DebugLog.Enabled)
+            {
+                DebugLog.Write($"SPI_GETFILTERKEYS failed error={Marshal.GetLastWin32Error()}");
+            }
+
+            return filterOk && (filter.dwFlags & FKF_FILTERKEYSON) != 0;
         }
         catch
         {

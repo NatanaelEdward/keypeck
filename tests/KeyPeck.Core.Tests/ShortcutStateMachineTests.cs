@@ -704,6 +704,7 @@ public class ShortcutStateMachineTests
         var hints = KeyDown(blocked, VirtualKeys.F, shift);
         Assert.Equal(HookDisposition.Suppress, hints.Disposition);
         Assert.Equal(ShortcutAction.ShowHints, hints.Action);
+        Assert.Equal(TriggerKind.ShiftF, hints.TriggerKind);
         Assert.False(hints.CancelOverlay);
 
         var passed = new ShortcutStateMachine();
@@ -747,6 +748,7 @@ public class ShortcutStateMachineTests
 
         Assert.Equal(HookDisposition.Suppress, decision.Disposition);
         Assert.Equal(ShortcutAction.ShowHints, decision.Action);
+        Assert.Equal(TriggerKind.AltSemicolon, decision.TriggerKind);
         Assert.False(decision.CancelOverlay);
     }
 
@@ -1171,6 +1173,7 @@ public class ShortcutStateMachineTests
 
         Assert.Equal(HookDisposition.Suppress, decision.Disposition);
         Assert.Equal(ShortcutAction.ShowHints, decision.Action);
+        Assert.Equal(TriggerKind.Custom, decision.TriggerKind);
         Assert.Null(decision.ReplayKeys);
         Assert.False(decision.CancelOverlay);
     }
@@ -1192,6 +1195,7 @@ public class ShortcutStateMachineTests
 
         Assert.Equal(HookDisposition.Suppress, decision.Disposition);
         Assert.Equal(ShortcutAction.ShowHints, decision.Action);
+        Assert.Equal(TriggerKind.Custom, decision.TriggerKind);
         Assert.Null(decision.ReplayKeys);
     }
 
@@ -1622,6 +1626,21 @@ public class ShortcutStateMachineTests
         var secondFlush = KeyDown(secondMachine, VkX, flushCtx);
         Assert.Same(flush, secondFlush);
         Assert.Same(flush.ReplayKeys, secondFlush.ReplayKeys);
+    }
+
+    [Fact]
+    public void RemappedFocusStartKey_KeymapConstructionPrecomputesReplayTable()
+    {
+        const int remappedG = 0x55;
+        _ = RemappedFocusKeymap();
+
+        var field = typeof(ShortcutStateMachine).GetField(
+            "ReplayTwoSuppressByStart",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(field);
+        var tables = (ShortcutDecision[]?[]?)field!.GetValue(null);
+        Assert.NotNull(tables);
+        Assert.NotNull(tables![remappedG]);
     }
 
     [Fact]

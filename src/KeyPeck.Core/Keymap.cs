@@ -48,6 +48,11 @@ public sealed class Keymap
             layout,
             fallbackLayout);
         _focusStart = ResolveChord(ModifierKeys.None, "g", layout, fallbackLayout);
+        if (_focusStart is { } focusStart)
+        {
+            ShortcutStateMachine.PrepareReplayTable(focusStart.VirtualKey);
+        }
+
         _focusEnd = ResolveChord(ModifierKeys.None, "i", layout, fallbackLayout);
         _gridKey = ResolveChord(ModifierKeys.None, ";", layout, fallbackLayout);
 

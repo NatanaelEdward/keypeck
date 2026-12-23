@@ -274,6 +274,35 @@ public class AppSettingsPhase1Tests : IDisposable
     }
 
     [Fact]
+    public void CustomTriggers_MalformedOnly_DoesNotCountAsEnabledTrigger()
+    {
+        var malformed = new AppSettings
+        {
+            UseShiftF = false,
+            UseAltSemicolon = false,
+            CustomTriggers = new List<TriggerBinding>
+            {
+                new() { Chord = "Alt+Qq" },
+                new() { Chord = "g i" },
+                new() { Chord = "Ctrl+" },
+            },
+        };
+        Assert.False(malformed.HasEnabledTrigger);
+
+        var store = new SettingsStore(SettingsPath);
+        store.Save(malformed);
+        Assert.True(malformed.UseShiftF);
+        Assert.False(malformed.UseAltSemicolon);
+
+        File.WriteAllText(
+            SettingsPath,
+            "{\"UseShiftF\":false,\"UseAltSemicolon\":false,\"CustomTriggers\":[{\"Chord\":\"Alt+Qq\"}]}");
+        var loaded = store.Load();
+        Assert.True(loaded.UseShiftF);
+        Assert.False(loaded.UseAltSemicolon);
+    }
+
+    [Fact]
     public void GetTriggerBindings_IncludesEnabledBuiltInsWithGuard()
     {
         var settings = new AppSettings();

@@ -97,5 +97,15 @@ public static class TypingGuardPolicy
     // Event-driven snapshots keep the same version until a focus/foreground event,
     // so a version-current snapshot stays valid past the fallback age window.
     public static bool IsSnapshotFresh(bool foregroundMatches, bool versionMatches, long ageMs, long maxAgeMs = 1500) =>
-        foregroundMatches && (versionMatches || ageMs <= maxAgeMs);
+        IsSnapshotUsable(foregroundMatches, layoutMatches: true, versionMatches, ageMs, maxAgeMs);
+
+    // Layout/IME switches in place (Alt+Shift/Win+Space) don't fire focus/foreground
+    // WinEvents, so context/keymap reads also require the live HKLs to match.
+    public static bool IsSnapshotUsable(
+        bool foregroundMatches,
+        bool layoutMatches,
+        bool versionMatches,
+        long ageMs,
+        long maxAgeMs = 1500) =>
+        foregroundMatches && layoutMatches && (versionMatches || ageMs <= maxAgeMs);
 }

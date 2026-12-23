@@ -80,6 +80,8 @@ internal sealed class KeyboardHook : IDisposable
 
     public event Action? AltSemicolonTriggered;
 
+    public event Action? CustomTriggered;
+
     public event Action? PauseHotkeyTriggered;
 
     public event Action? ScrollDown;
@@ -341,7 +343,7 @@ internal sealed class KeyboardHook : IDisposable
                 _escapeDown = isDown;
             }
 
-            ExecuteDecision(decision, vk);
+            ExecuteDecision(decision);
             SyncPendingGTimer();
             return decision.Disposition == HookDisposition.Suppress
                 ? Suppress()
@@ -376,7 +378,7 @@ internal sealed class KeyboardHook : IDisposable
 
     private static bool DefaultGuardPass() => false;
 
-    private void ExecuteDecision(ShortcutDecision decision, int virtualKey)
+    private void ExecuteDecision(ShortcutDecision decision)
     {
         if (decision.ReplayKeys is { Count: > 0 } replay)
         {
@@ -395,13 +397,17 @@ internal sealed class KeyboardHook : IDisposable
         switch (decision.Action)
         {
             case ShortcutAction.ShowHints:
-                if (virtualKey == VirtualKeys.F)
+                switch (decision.TriggerKind)
                 {
-                    Raise(ShiftFTriggered);
-                }
-                else
-                {
-                    Raise(AltSemicolonTriggered);
+                    case TriggerKind.ShiftF:
+                        Raise(ShiftFTriggered);
+                        break;
+                    case TriggerKind.AltSemicolon:
+                        Raise(AltSemicolonTriggered);
+                        break;
+                    default:
+                        Raise(CustomTriggered);
+                        break;
                 }
 
                 break;

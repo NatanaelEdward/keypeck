@@ -29,7 +29,8 @@ public sealed record ShortcutDecision(
     ModifierKeys OverlayModifiers = ModifierKeys.None,
     IReadOnlyList<int>? ReplayKeys = null,
     bool CancelOverlay = false,
-    ContextReason BlockedReason = ContextReason.None);
+    ContextReason BlockedReason = ContextReason.None,
+    TriggerKind TriggerKind = TriggerKind.None);
 
 public sealed class ShortcutContext
 {
@@ -58,7 +59,11 @@ public sealed class ShortcutStateMachine
     private static readonly ShortcutDecision CancelOverlayDecision =
         new(HookDisposition.PassThrough, CancelOverlay: true);
     private static readonly ShortcutDecision ShowHintsDecision =
-        new(HookDisposition.Suppress, ShortcutAction.ShowHints);
+        new(HookDisposition.Suppress, ShortcutAction.ShowHints, TriggerKind: TriggerKind.ShiftF);
+    private static readonly ShortcutDecision ShowHintsAltSemicolonDecision =
+        new(HookDisposition.Suppress, ShortcutAction.ShowHints, TriggerKind: TriggerKind.AltSemicolon);
+    private static readonly ShortcutDecision ShowHintsCustomDecision =
+        new(HookDisposition.Suppress, ShortcutAction.ShowHints, TriggerKind: TriggerKind.Custom);
     private static readonly ShortcutDecision PauseDecision =
         new(HookDisposition.Suppress, ShortcutAction.PauseToggle);
     private static readonly ShortcutDecision FocusInputDecision =
@@ -262,7 +267,7 @@ public sealed class ShortcutStateMachine
 
             MarkSuppressed(virtualKey);
             _latchedVk = virtualKey;
-            return ShowHintsDecision;
+            return ShowHintsFor(triggerKind);
         }
 
         var allowAll = decision.Action == ContextAction.AllowAll;
@@ -508,6 +513,13 @@ public sealed class ShortcutStateMachine
         _ => false,
     };
 
+    private static ShortcutDecision ShowHintsFor(TriggerKind kind) => kind switch
+    {
+        TriggerKind.AltSemicolon => ShowHintsAltSemicolonDecision,
+        TriggerKind.Custom => ShowHintsCustomDecision,
+        _ => ShowHintsDecision,
+    };
+
     private static bool IsGlobalCommandKey(
         int virtualKey,
         ModifierKeys modifiers,
@@ -643,6 +655,24 @@ public sealed class ShortcutStateMachine
     private static ShortcutDecision ReplaySingleSuppress(int virtualKey) =>
         ReplaySingleSuppressDecisions[virtualKey];
 
+    // Off-hook: Keymap construction calls this for its resolved focus-start key, so
+    // ReplayTwoSuppress only reads a precomputed table on the hook path.
+    internal static void PrepareReplayTable(int startVk)
+    {
+        if ((uint)startVk >= (uint)KeyCount || startVk == VirtualKeys.G)
+        {
+            return;
+        }
+
+        if (Volatile.Read(ref ReplayTwoSuppressByStart[startVk]) is not null)
+        {
+            return;
+        }
+
+        var created = CreateReplayTwoSuppressDecisions(CreateReplayWithStart(startVk));
+        Interlocked.CompareExchange(ref ReplayTwoSuppressByStart[startVk], created, null);
+    }
+
     private static ShortcutDecision ReplayTwoSuppress(int startVk, int virtualKey)
     {
         if (startVk == VirtualKeys.G)
@@ -653,10 +683,8 @@ public sealed class ShortcutStateMachine
         var table = Volatile.Read(ref ReplayTwoSuppressByStart[startVk]);
         if (table is null)
         {
-            // Built once per non-default focus-start VK; later flushes are pure lookups.
-            var created = CreateReplayTwoSuppressDecisions(CreateReplayWithStart(startVk));
-            table = Interlocked.CompareExchange(ref ReplayTwoSuppressByStart[startVk], created, null)
-                ?? created;
+            // Focus-start tables are prepared when Keymap resolves its focus key; never allocate here.
+            return SuppressDecision;
         }
 
         return table[virtualKey];

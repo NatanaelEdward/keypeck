@@ -259,7 +259,7 @@ public sealed class AppSettings
     {
         for (var i = 0; i < _customTriggers.Count; i++)
         {
-            if (!string.IsNullOrWhiteSpace(_customTriggers[i]?.Chord))
+            if (KeyChordParser.TryParse(_customTriggers[i]?.Chord, out _))
             {
                 return true;
             }
