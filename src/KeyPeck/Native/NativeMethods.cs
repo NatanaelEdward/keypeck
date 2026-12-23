@@ -52,6 +52,11 @@ internal static partial class NativeMethods
     public const int VK_F = 0x46;
     public const int VK_F12 = 0x7B;
 
+    public const uint SPI_GETFILTERKEYS = 0x0032;
+    public const uint SPI_GETSTICKYKEYS = 0x0036;
+    public const uint FKF_FILTERKEYSON = 0x00000001;
+    public const uint SKF_STICKYKEYSON = 0x00000001;
+
     public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
     public const uint EVENT_OBJECT_FOCUS = 0x8005;
     public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
@@ -181,6 +186,26 @@ internal static partial class NativeMethods
         public IntPtr hwndMoveSize;
         public IntPtr hwndCaret;
         public RECT rcCaret;
+    }
+
+    // Windows 11 build 26300 returns a 28-byte structure for SPI_GETSTICKYKEYS
+    // even though the documented layout is 8 bytes; pad so probing sizes cannot overrun.
+    [StructLayout(LayoutKind.Sequential, Size = 64)]
+    public struct STICKYKEYS
+    {
+        public uint cbSize;
+        public uint dwFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FILTERKEYS
+    {
+        public uint cbSize;
+        public uint dwFlags;
+        public uint iWaitMSec;
+        public uint iDelayMSec;
+        public uint iRepeatMSec;
+        public uint iBounceMSec;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -368,6 +393,14 @@ internal static partial class NativeMethods
     [DllImport("user32.dll")]
     public static extern uint GetDpiForWindow(IntPtr hwnd);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SystemParametersInfoW(uint uiAction, uint uiParam, ref STICKYKEYS pvParam, uint fWinIni);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SystemParametersInfoW(uint uiAction, uint uiParam, ref FILTERKEYS pvParam, uint fWinIni);
+
     [DllImport("shcore.dll")]
     public static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
 
@@ -459,6 +492,34 @@ internal static partial class NativeMethods
     {
         var builder = new StringBuilder(256);
         return GetClassNameW(hwnd, builder, builder.Capacity) > 0 ? builder.ToString() : string.Empty;
+    }
+
+    // Worker-only: queries the accessibility state before shortcuts are classified.
+    public static bool AreStickyOrFilterKeysOn()
+    {
+        try
+        {
+            var sticky = new STICKYKEYS { cbSize = 8 };
+            var stickyOk = SystemParametersInfoW(SPI_GETSTICKYKEYS, 0, ref sticky, 0);
+            if (!stickyOk)
+            {
+                sticky = new STICKYKEYS { cbSize = 28 };
+                stickyOk = SystemParametersInfoW(SPI_GETSTICKYKEYS, 0, ref sticky, 0);
+            }
+
+            if (stickyOk && (sticky.dwFlags & SKF_STICKYKEYSON) != 0)
+            {
+                return true;
+            }
+
+            var filter = new FILTERKEYS { cbSize = (uint)Marshal.SizeOf<FILTERKEYS>() };
+            return SystemParametersInfoW(SPI_GETFILTERKEYS, 0, ref filter, 0)
+                && (filter.dwFlags & FKF_FILTERKEYSON) != 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public static void LeftClick(int x, int y)

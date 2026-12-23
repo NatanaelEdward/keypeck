@@ -205,4 +205,34 @@ public class TypingGuardPolicyTests
         Assert.True(TypingGuardPolicy.IsSnapshotFresh(true, false, 200, maxAgeMs: 200));
         Assert.False(TypingGuardPolicy.IsSnapshotFresh(true, false, 201, maxAgeMs: 200));
     }
+
+    [Fact]
+    public void FocusSnapshot_ContextDefaultsToNull()
+    {
+        var snapshot = new FocusSnapshot(FocusKind.Edit, null);
+        Assert.Null(snapshot.Context);
+    }
+
+    [Fact]
+    public void FocusSnapshot_ContextRoundTrips_WithoutChangingTypingPolicy()
+    {
+        var context = new ContextInput(
+            Paused: false,
+            Profile: UserProfile.Full,
+            AppMode: null,
+            AutoPauseForScreenReader: true,
+            IsTerminal: true,
+            IsRemoteOrVm: false,
+            ImeActive: false,
+            StickyOrFilterKeys: false,
+            ElevatedAboveSelf: false,
+            FullscreenCover: false,
+            ScreenReaderRunning: false);
+        var editable = new FocusSnapshot(FocusKind.Edit, null, Context: context);
+        var plain = new FocusSnapshot(FocusKind.Button, null, Context: context);
+
+        Assert.Equal(context, editable.Context);
+        Assert.True(TypingGuardPolicy.ShouldPassThrough(editable));
+        Assert.False(TypingGuardPolicy.ShouldPassThrough(plain));
+    }
 }

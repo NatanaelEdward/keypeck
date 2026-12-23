@@ -17,7 +17,8 @@ public readonly record struct FocusSnapshot(
     bool TimedOut = false,
     bool EditableDocument = false,
     bool ImeActive = false,
-    bool ElevatedAboveSelf = false);
+    bool ElevatedAboveSelf = false,
+    ContextInput? Context = null);
 
 public static class TypingGuardPolicy
 {

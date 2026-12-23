@@ -15,6 +15,13 @@ internal sealed class TypingGuard : IDisposable
 
     private static readonly int GuiThreadInfoSize = Marshal.SizeOf<NativeMethods.GUITHREADINFO>();
     private static readonly ConcurrentDictionary<long, bool> ImeLayoutCache = new();
+    private static readonly HashSet<string> ShellWindowClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Progman",
+        "WorkerW",
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+    };
 
     private readonly FocusMonitor _monitor;
     private readonly NativeMethods.WinEventProc _winEventProc;
@@ -104,6 +111,37 @@ internal sealed class TypingGuard : IDisposable
         // Stale or unknown focus state: pass the shortcut through instead of scrolling a skipped app.
         _monitor.RequestRefresh();
         return true;
+    }
+
+    // Hook path: reads only the cached snapshot and falls back to plain-key pass-through
+    // while the worker refreshes a missing or stale snapshot.
+    public ContextDecision GetContextDecision(bool paused)
+    {
+        var foreground = NativeMethods.GetForegroundWindow();
+        var snapshot = _monitor.Snapshot;
+        if (snapshot?.Context is { } context
+            && TypingGuardPolicy.IsSnapshotFresh(
+                snapshot.Foreground == foreground,
+                snapshot.Version == _monitor.Version,
+                Environment.TickCount64 - snapshot.Ticks,
+                SnapshotMaxAgeMs))
+        {
+            var decision = ContextPolicy.Evaluate(context with { Paused = paused });
+            if (DebugLog.Enabled)
+            {
+                DebugLog.Write($"TypingGuard context foreground={foreground} action={decision.Action} reason={decision.Reason} allowExplicit={decision.AllowExplicitTrigger} paused={paused}");
+            }
+
+            return decision;
+        }
+
+        _monitor.RequestRefresh();
+        if (DebugLog.Enabled)
+        {
+            DebugLog.Write($"TypingGuard context fallback foreground={foreground} paused={paused}");
+        }
+
+        return new ContextDecision(ContextAction.PassPlainKeys, ContextReason.None, true);
     }
 
     public void Refresh()
@@ -274,6 +312,35 @@ internal sealed class TypingGuard : IDisposable
             || snapshot.HostedHkl == NativeMethods.GetKeyboardLayout(snapshot.HostedThreadId).ToInt64();
     }
 
+    // Worker-only heuristic: a non-minimized window covering its whole monitor acts as a fullscreen cover.
+    private static bool IsFullscreenCover(IntPtr foreground, string windowClass)
+    {
+        if (foreground == IntPtr.Zero
+            || NativeMethods.IsIconic(foreground)
+            || ShellWindowClasses.Contains(windowClass))
+        {
+            return false;
+        }
+
+        if (!NativeMethods.GetWindowRect(foreground, out var rect)
+            || rect.Right <= rect.Left
+            || rect.Bottom <= rect.Top)
+        {
+            return false;
+        }
+
+        var bounds = Monitors.FromWindow(foreground).Bounds;
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            return false;
+        }
+
+        return rect.Left <= bounds.X
+            && rect.Top <= bounds.Y
+            && rect.Right >= bounds.Right
+            && rect.Bottom >= bounds.Bottom;
+    }
+
     private static string? GetLegacyFocusClass(IntPtr hwndFocus)
     {
         if (hwndFocus == IntPtr.Zero)
@@ -359,7 +426,8 @@ internal sealed class TypingGuard : IDisposable
         bool ElevatedAboveSelf = false,
         long Hkl = 0,
         uint HostedThreadId = 0,
-        long HostedHkl = 0);
+        long HostedHkl = 0,
+        ContextInput? Context = null);
 
     // One warm worker keeps a UI Automation client and publishes an immutable
     // snapshot of the foreground/focus state. WinEvent focus changes wake it;
@@ -715,15 +783,34 @@ internal sealed class TypingGuard : IDisposable
             {
                 var foreground = NativeMethods.GetForegroundWindow();
                 var now = Environment.TickCount64;
+                var settings = _monitor._getSettings();
                 if (foreground == IntPtr.Zero)
                 {
-                    return new FocusState(IntPtr.Zero, IntPtr.Zero, version, now, true, true, false, FocusKind.Unknown);
+                    return new FocusState(
+                        IntPtr.Zero,
+                        IntPtr.Zero,
+                        version,
+                        now,
+                        true,
+                        true,
+                        false,
+                        FocusKind.Unknown,
+                        Context: CreateContext(settings));
                 }
 
                 var threadId = NativeMethods.GetWindowThreadProcessId(foreground, out var framePid);
                 if (framePid == Environment.ProcessId)
                 {
-                    return new FocusState(foreground, IntPtr.Zero, version, now, true, true, false, FocusKind.Unknown);
+                    return new FocusState(
+                        foreground,
+                        IntPtr.Zero,
+                        version,
+                        now,
+                        true,
+                        true,
+                        false,
+                        FocusKind.Unknown,
+                        Context: CreateContext(settings));
                 }
 
                 var focusHwnd = GetFocusHwnd(threadId);
@@ -740,11 +827,28 @@ internal sealed class TypingGuard : IDisposable
                 var hkl = foregroundHkl.ToInt64();
                 var hostedHklValue = hostedHkl.ToInt64();
                 var processName = ProcessNames.GetName(appPid);
-                if (_monitor._getSettings().ShouldSkipProcess(processName))
+                var appMode = settings.GetExplicitAppMode(processName);
+                var windowClass = NativeMethods.GetClassName(foreground);
+                var isTerminal = ContextDetectors.IsTerminal(processName, windowClass);
+                var isRemote = ContextDetectors.IsRemoteOrVm(processName);
+                var stickyOrFilter = NativeMethods.AreStickyOrFilterKeysOn();
+                var fullscreenCover = IsFullscreenCover(foreground, windowClass);
+                var screenReaderRunning = ScreenReaderDetector.IsRunning();
+                var context = CreateContext(
+                    settings,
+                    appMode,
+                    isTerminal: isTerminal,
+                    isRemoteOrVm: isRemote,
+                    imeActive: imeActive,
+                    stickyOrFilterKeys: stickyOrFilter,
+                    elevatedAboveSelf: elevatedAboveSelf,
+                    fullscreenCover: fullscreenCover,
+                    screenReaderRunning: screenReaderRunning);
+                if (appMode == AppMode.Skip)
                 {
                     if (DebugLog.Enabled)
                     {
-                        DebugLog.Write($"TypingGuard skip process={processName} appPid={appPid} framePid={framePid}");
+                        DebugLog.Write($"TypingGuard skip process={processName} appPid={appPid} framePid={framePid} context={context}");
                     }
 
                     return new FocusState(
@@ -760,7 +864,8 @@ internal sealed class TypingGuard : IDisposable
                         elevatedAboveSelf,
                         hkl,
                         hostedThreadId,
-                        hostedHklValue);
+                        hostedHklValue,
+                        context);
                 }
 
                 var legacyClass = GetLegacyFocusClass(focusHwnd);
@@ -768,7 +873,7 @@ internal sealed class TypingGuard : IDisposable
                 {
                     if (DebugLog.Enabled)
                     {
-                        DebugLog.Write($"TypingGuard legacy edit process={processName} class={legacyClass}");
+                        DebugLog.Write($"TypingGuard legacy edit process={processName} class={legacyClass} context={context}");
                     }
 
                     return new FocusState(
@@ -784,7 +889,8 @@ internal sealed class TypingGuard : IDisposable
                         elevatedAboveSelf,
                         hkl,
                         hostedThreadId,
-                        hostedHklValue);
+                        hostedHklValue,
+                        context);
                 }
 
                 var kind = FocusKind.Unknown;
@@ -832,12 +938,13 @@ internal sealed class TypingGuard : IDisposable
                     legacyClass,
                     EditableDocument: editableDocument,
                     ImeActive: imeActive,
-                    ElevatedAboveSelf: elevatedAboveSelf);
+                    ElevatedAboveSelf: elevatedAboveSelf,
+                    Context: context);
                 var pass = TypingGuardPolicy.ShouldPassThrough(snapshot);
                 var editable = TypingGuardPolicy.IsEditableText(snapshot);
                 if (DebugLog.Enabled)
                 {
-                    DebugLog.Write($"TypingGuard process={processName} appPid={appPid} framePid={framePid} legacy={legacyClass} kind={kind} editableDoc={editableDocument} ime={imeActive} elevated={elevatedAboveSelf} pass={pass} editable={editable}");
+                    DebugLog.Write($"TypingGuard process={processName} appPid={appPid} framePid={framePid} class={windowClass} legacy={legacyClass} kind={kind} editableDoc={editableDocument} ime={imeActive} elevated={elevatedAboveSelf} terminal={isTerminal} remote={isRemote} stickyFilter={stickyOrFilter} fullscreen={fullscreenCover} screenReader={screenReaderRunning} appMode={appMode} pass={pass} editable={editable}");
                 }
 
                 return new FocusState(
@@ -853,8 +960,32 @@ internal sealed class TypingGuard : IDisposable
                     elevatedAboveSelf,
                     hkl,
                     hostedThreadId,
-                    hostedHklValue);
+                    hostedHklValue,
+                    context);
             }
+
+            private static ContextInput CreateContext(
+                AppSettings settings,
+                AppMode? appMode = null,
+                bool isTerminal = false,
+                bool isRemoteOrVm = false,
+                bool imeActive = false,
+                bool stickyOrFilterKeys = false,
+                bool elevatedAboveSelf = false,
+                bool fullscreenCover = false,
+                bool screenReaderRunning = false) =>
+                new(
+                    Paused: false,
+                    Profile: settings.Profile,
+                    AppMode: appMode,
+                    AutoPauseForScreenReader: settings.AutoPauseForScreenReader,
+                    IsTerminal: isTerminal,
+                    IsRemoteOrVm: isRemoteOrVm,
+                    ImeActive: imeActive,
+                    StickyOrFilterKeys: stickyOrFilterKeys,
+                    ElevatedAboveSelf: elevatedAboveSelf,
+                    FullscreenCover: fullscreenCover,
+                    ScreenReaderRunning: screenReaderRunning);
 
             private void BlurFocusedEdit()
             {
