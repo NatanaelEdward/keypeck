@@ -79,7 +79,10 @@ internal sealed class TrayIcon : IDisposable
         data.szInfoTitle = Truncate(title, 63);
         data.szInfo = Truncate(text, 255);
         data.dwInfoFlags = NativeMethods.NIIF_WARNING;
-        NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_MODIFY, ref data);
+        if (!NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_MODIFY, ref data))
+        {
+            DebugLog.Write($"ShowWarning balloon failed error={Marshal.GetLastWin32Error()}");
+        }
     }
 
     private static string Truncate(string value, int maxLength) =>

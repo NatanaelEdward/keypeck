@@ -118,6 +118,7 @@ internal sealed class MouseHook : IDisposable
             }
 
             // An unjoined background thread may still signal these; only dispose after it exits.
+            // shortcut: a stuck hook thread leaks these two events for process lifetime; upgrade to a non-blocking hook teardown if hook callbacks can block.
             if (joined)
             {
                 _threadReady.Dispose();

@@ -14,11 +14,7 @@ internal static partial class NativeMethods
     public const int WM_SYSKEYUP = 0x0105;
     public const int WM_QUIT = 0x0012;
 
-    public const uint WM_DISPLAYCHANGE = 0x007E;
-    public const uint WM_POWERBROADCAST = 0x0218;
-    public const uint WM_WTSSESSION_CHANGE = 0x02B1;
-    public const int WTS_SESSION_UNLOCK = 0x8;
-    public const int PBT_APMRESUMEAUTOMATIC = 0x12;
+    public const uint NOTIFY_FOR_THIS_SESSION = 0;
 
     public const uint NIF_INFO = 0x10;
     public const uint NIIF_WARNING = 0x2;
@@ -252,6 +248,14 @@ internal static partial class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool PostThreadMessageW(uint idThread, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool WTSRegisterSessionNotification(IntPtr hWnd, uint dwFlags);
+
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool WTSUnRegisterSessionNotification(IntPtr hWnd);
 
     [DllImport("kernel32.dll")]
     public static extern uint GetCurrentThreadId();

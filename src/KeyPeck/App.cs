@@ -25,6 +25,7 @@ internal sealed class App : IDisposable
     private TypingGuard? _typingGuard;
     private bool _paused;
     private bool _shuttingDown;
+    private bool _sessionNotificationRegistered;
 
     public int Run(bool openSettings = false)
     {
@@ -48,6 +49,9 @@ internal sealed class App : IDisposable
             return 1;
         }
 
+        _sessionNotificationRegistered = NativeMethods.WTSRegisterSessionNotification(_hwnd, NativeMethods.NOTIFY_FOR_THIS_SESSION);
+        var sessionError = _sessionNotificationRegistered ? 0 : Marshal.GetLastWin32Error();
+        DebugLog.Write($"Session notification registered={_sessionNotificationRegistered} error={sessionError}");
         _dispatcher.Attach(_hwnd);
         _settingsStore = new SettingsStore(SettingsStore.GetDefaultPath());
         _settings = _settingsStore.Load();
@@ -138,6 +142,12 @@ internal sealed class App : IDisposable
         _tray = null;
         if (_hwnd != IntPtr.Zero)
         {
+            if (_sessionNotificationRegistered)
+            {
+                NativeMethods.WTSUnRegisterSessionNotification(_hwnd);
+                _sessionNotificationRegistered = false;
+            }
+
             NativeMethods.DestroyWindow(_hwnd);
             _hwnd = IntPtr.Zero;
         }
@@ -205,12 +215,7 @@ internal sealed class App : IDisposable
                 return IntPtr.Zero;
             }
 
-            if (!app._shuttingDown
-                && ((msg == NativeMethods.WM_WTSSESSION_CHANGE
-                        && wParam.ToInt64() == NativeMethods.WTS_SESSION_UNLOCK)
-                    || (msg == NativeMethods.WM_POWERBROADCAST
-                        && wParam.ToInt64() == NativeMethods.PBT_APMRESUMEAUTOMATIC)
-                    || msg == NativeMethods.WM_DISPLAYCHANGE))
+            if (!app._shuttingDown && LifecyclePolicy.IsResume((int)msg, wParam.ToInt64()))
             {
                 app.OnResumed(msg);
                 return IntPtr.Zero;
