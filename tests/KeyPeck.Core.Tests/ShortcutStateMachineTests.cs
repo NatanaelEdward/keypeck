@@ -61,6 +61,28 @@ public class ShortcutStateMachineTests
             },
             TestLayouts.Us);
 
+    private static Keymap RemappedFocusKeymap()
+    {
+        var layout = new FakeLayout(
+            producesLatinLetters: true,
+            new Dictionary<char, (int Vk, bool Shift)>
+            {
+                ['g'] = (0x55, false),
+                ['i'] = (VirtualKeys.I, false),
+                ['j'] = (VirtualKeys.J, false),
+                [';'] = (VirtualKeys.SemicolonUs, false),
+            },
+            new Dictionary<int, char>
+            {
+                [0x55] = 'g',
+                [VirtualKeys.I] = 'i',
+                [VirtualKeys.J] = 'j',
+            });
+        return new Keymap(
+            new AppSettings { UseShiftF = false, UseAltSemicolon = false },
+            layout);
+    }
+
     private static ShortcutDecision KeyDown(
         ShortcutStateMachine machine,
         int virtualKey,
@@ -1532,6 +1554,100 @@ public class ShortcutStateMachineTests
         Assert.Equal(ShortcutAction.ShowHints, decision.Action);
         Assert.Null(decision.ReplayKeys);
         Assert.False(machine.HasPendingG);
+    }
+
+    [Fact]
+    public void PendingG_ThenCustomModifierTriggerOnFocusKey_FiresTrigger()
+    {
+        var keymap = CustomKeymap(new TriggerBinding { Chord = "Alt+G", Guarded = false });
+        var machine = new ShortcutStateMachine();
+        var startCtx = Ctx(keymap: keymap, typingGuard: static () => false);
+        KeyDown(machine, VirtualKeys.G, startCtx);
+        KeyUp(machine, VirtualKeys.G, startCtx);
+        Assert.True(machine.HasPendingG);
+
+        var triggerCtx = Ctx(keymap: keymap, typingGuard: ThrowBool, unconditional: ThrowBool);
+        Press(machine, VirtualKeys.LAlt, triggerCtx);
+        var decision = KeyDown(machine, VirtualKeys.G, triggerCtx);
+
+        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
+        Assert.Equal(ShortcutAction.ShowHints, decision.Action);
+        Assert.Null(decision.ReplayKeys);
+        Assert.False(machine.HasPendingG);
+    }
+
+    [Fact]
+    public void PendingG_ThenScrollKey_WhenToggleDisabled_ReplaysAsPlainText()
+    {
+        var machine = new ShortcutStateMachine();
+        KeyDown(machine, VirtualKeys.G, Ctx(typingGuard: static () => false));
+        Assert.True(machine.HasPendingG);
+
+        var disabled = Ctx(scrollEnabled: false, typingGuard: ThrowBool, unconditional: ThrowBool);
+        var decision = KeyDown(machine, VirtualKeys.J, disabled);
+
+        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
+        Assert.Equal(ShortcutAction.None, decision.Action);
+        Assert.Equal(new[] { VirtualKeys.G, VirtualKeys.J }, decision.ReplayKeys);
+        Assert.False(machine.HasPendingG);
+    }
+
+    [Fact]
+    public void RemappedFocusStartKey_PendingGFlushesOrderedReplayFromCache()
+    {
+        const int remappedG = 0x55;
+        var keymap = RemappedFocusKeymap();
+        var startCtx = Ctx(keymap: keymap, typingGuard: static () => false);
+        var machine = new ShortcutStateMachine();
+        var g = KeyDown(machine, remappedG, startCtx);
+        Assert.Equal(HookDisposition.Suppress, g.Disposition);
+        Assert.True(machine.HasPendingG);
+
+        var flushCtx = Ctx(keymap: keymap, typingGuard: static () => false);
+        var flush = KeyDown(machine, VkX, flushCtx);
+
+        Assert.Equal(HookDisposition.Suppress, flush.Disposition);
+        Assert.Equal(ShortcutAction.None, flush.Action);
+        Assert.Equal(new[] { remappedG, VkX }, flush.ReplayKeys);
+        Assert.False(machine.HasPendingG);
+        Assert.True(machine.IsSuppressedKeyUp(remappedG));
+        Assert.True(machine.IsSuppressedKeyUp(VkX));
+        Assert.Equal(HookDisposition.Suppress, KeyUp(machine, VkX, flushCtx).Disposition);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VkX, flushCtx).Disposition);
+        Assert.Equal(HookDisposition.Suppress, KeyUp(machine, remappedG, flushCtx).Disposition);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, remappedG, flushCtx).Disposition);
+
+        var secondMachine = new ShortcutStateMachine();
+        KeyDown(secondMachine, remappedG, startCtx);
+        var secondFlush = KeyDown(secondMachine, VkX, flushCtx);
+        Assert.Same(flush, secondFlush);
+        Assert.Same(flush.ReplayKeys, secondFlush.ReplayKeys);
+    }
+
+    [Fact]
+    public void RemappedFocusStartKey_Gi_UsesKeymapFocusEndAndReplaysPair()
+    {
+        const int remappedG = 0x55;
+        var keymap = RemappedFocusKeymap();
+        var focusCtx = Ctx(keymap: keymap, typingGuard: static () => false, unconditional: static () => false);
+
+        var focusMachine = new ShortcutStateMachine();
+        KeyDown(focusMachine, remappedG, focusCtx);
+        Assert.True(focusMachine.HasPendingG);
+        var focus = KeyDown(focusMachine, VirtualKeys.I, focusCtx);
+        Assert.Equal(HookDisposition.Suppress, focus.Disposition);
+        Assert.Equal(ShortcutAction.FocusInput, focus.Action);
+        Assert.Null(focus.ReplayKeys);
+        Assert.False(focusMachine.HasPendingG);
+
+        var replayMachine = new ShortcutStateMachine();
+        KeyDown(replayMachine, remappedG, focusCtx);
+        var passGuard = Ctx(keymap: keymap, typingGuard: static () => true, unconditional: static () => false);
+        var replay = KeyDown(replayMachine, VirtualKeys.I, passGuard);
+        Assert.Equal(HookDisposition.Suppress, replay.Disposition);
+        Assert.Equal(ShortcutAction.None, replay.Action);
+        Assert.Equal(new[] { remappedG, VirtualKeys.I }, replay.ReplayKeys);
+        Assert.False(replayMachine.HasPendingG);
     }
 
     [Fact]
