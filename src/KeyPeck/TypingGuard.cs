@@ -126,21 +126,10 @@ internal sealed class TypingGuard : IDisposable
                 Environment.TickCount64 - snapshot.Ticks,
                 SnapshotMaxAgeMs))
         {
-            var decision = ContextPolicy.Evaluate(context with { Paused = paused });
-            if (DebugLog.Enabled)
-            {
-                DebugLog.Write($"TypingGuard context foreground={foreground} action={decision.Action} reason={decision.Reason} allowExplicit={decision.AllowExplicitTrigger} paused={paused}");
-            }
-
-            return decision;
+            return ContextPolicy.Evaluate(context with { Paused = paused });
         }
 
         _monitor.RequestRefresh();
-        if (DebugLog.Enabled)
-        {
-            DebugLog.Write($"TypingGuard context fallback foreground={foreground} paused={paused}");
-        }
-
         return new ContextDecision(ContextAction.PassPlainKeys, ContextReason.None, true);
     }
 
@@ -152,7 +141,26 @@ internal sealed class TypingGuard : IDisposable
         }
     }
 
-    public Keymap? Keymap => _monitor.Snapshot?.Keymap;
+    public Keymap? Keymap
+    {
+        get
+        {
+            var foreground = NativeMethods.GetForegroundWindow();
+            var snapshot = _monitor.Snapshot;
+            if (snapshot?.Keymap is { } keymap
+                && TypingGuardPolicy.IsSnapshotFresh(
+                    snapshot.Foreground == foreground,
+                    snapshot.Version == _monitor.Version,
+                    Environment.TickCount64 - snapshot.Ticks,
+                    SnapshotMaxAgeMs))
+            {
+                return keymap;
+            }
+
+            _monitor.RequestRefresh();
+            return null;
+        }
+    }
 
     public bool ShouldPassShortcut()
     {

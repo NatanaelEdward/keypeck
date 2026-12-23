@@ -175,6 +175,40 @@ public class KeyResolverTests
     }
 
     [Fact]
+    public void Resolve_RussianShiftedSemicolon_AllSingleCharactersPreferUsFallback()
+    {
+        var russian = TestLayouts.RussianShiftedSemicolon;
+        Assert.False(russian.ProducesLatinLetters);
+        Assert.True(russian.TryResolveCharacter(';', out var activeVirtualKey, out var activeShift));
+        Assert.NotEqual(0xBA, activeVirtualKey);
+        Assert.True(activeShift);
+
+        Assert.Equal(
+            new ResolvedBinding(0xBA, ModifierKeys.None),
+            KeyResolver.Resolve(new KeyChord(ModifierKeys.None, ";"), russian, TestLayouts.Us));
+        Assert.Equal(
+            new ResolvedBinding(0xBA, ModifierKeys.Alt),
+            KeyResolver.Resolve(new KeyChord(ModifierKeys.Alt, ";"), russian, TestLayouts.Us));
+        Assert.False(KeyResolver.Matches(
+            new KeyChord(ModifierKeys.Alt, ";"),
+            activeVirtualKey,
+            ModifierKeys.Alt | ModifierKeys.Shift,
+            russian,
+            TestLayouts.Us));
+        Assert.True(KeyResolver.Matches(
+            new KeyChord(ModifierKeys.Alt, ";"),
+            0xBA,
+            ModifierKeys.Alt,
+            russian,
+            TestLayouts.Us));
+        Assert.Equal(
+            new ResolvedBinding(0x46, ModifierKeys.Shift),
+            KeyResolver.Resolve(new KeyChord(ModifierKeys.Shift, "F"), russian, TestLayouts.Us));
+        Assert.True(KeyResolver.TryGetLabelCharacter(0x48, russian, TestLayouts.Us, out var label));
+        Assert.Equal('h', label);
+    }
+
+    [Fact]
     public void Matches_AltGr_DoesNotMatchAltOrCtrl()
     {
         var us = TestLayouts.Us;
@@ -332,6 +366,7 @@ internal static class TestLayouts
     public static IKeyboardLayout German { get; } = CreateGerman();
     public static IKeyboardLayout Azerty { get; } = CreateAzerty();
     public static IKeyboardLayout Russian { get; } = CreateRussian();
+    public static IKeyboardLayout RussianShiftedSemicolon { get; } = CreateRussianShiftedSemicolon();
 
     private static Dictionary<char, (int Vk, bool Shift)> CreateUsChars()
     {
@@ -441,6 +476,22 @@ internal static class TestLayouts
         }
 
         return new FakeLayout(false, new Dictionary<char, (int Vk, bool Shift)>(), vkChars);
+    }
+
+    private static IKeyboardLayout CreateRussianShiftedSemicolon()
+    {
+        var vkChars = new Dictionary<int, char>();
+        for (var vk = 0x41; vk <= 0x5A; vk++)
+        {
+            vkChars[vk] = (char)(0x430 + (vk - 0x41));
+        }
+
+        // Russian HKL maps ';' to Shift+4; US physical positions must still win via fallback.
+        var chars = new Dictionary<char, (int Vk, bool Shift)>
+        {
+            [';'] = (0x34, true),
+        };
+        return new FakeLayout(false, chars, vkChars);
     }
 
     private static void RemoveLetter(Dictionary<char, (int Vk, bool Shift)> chars, char lower, char upper)

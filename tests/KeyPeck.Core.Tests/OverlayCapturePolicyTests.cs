@@ -231,7 +231,7 @@ public class OverlayCapturePolicyTests
             OverlayKeyRoute.SuppressAndRoute,
             Route(VkGermanSemicolon, OverlayMode.Scanning, ModifierKeys.Shift, keymap: GermanKeymap));
         Assert.Equal(
-            OverlayKeyRoute.SuppressAndRoute,
+            OverlayKeyRoute.PassThroughAndCancel,
             Route(VkGermanSemicolon, OverlayMode.Scanning, ModifierKeys.Shift | ModifierKeys.Alt, keymap: GermanKeymap));
         Assert.Equal(
             OverlayKeyRoute.PassThroughAndCancel,
@@ -256,11 +256,14 @@ public class OverlayCapturePolicyTests
     }
 
     [Fact]
-    public void GermanKeymap_Hints_AltShiftSemicolonGridKeyAndLabelsRoute()
+    public void GermanKeymap_Hints_LabelsRouteAndExtraGridModifiersCancel()
     {
         Assert.Equal(
-            OverlayKeyRoute.SuppressAndRoute,
+            OverlayKeyRoute.PassThroughAndCancel,
             Route(VkGermanSemicolon, OverlayMode.Hints, ModifierKeys.Alt | ModifierKeys.Shift, keymap: GermanKeymap));
+        Assert.Equal(
+            OverlayKeyRoute.SuppressAndRoute,
+            Route(VkGermanSemicolon, OverlayMode.Hints, ModifierKeys.Shift, keymap: GermanKeymap));
         Assert.Equal(
             OverlayKeyRoute.SuppressAndRoute,
             Route(VkY, OverlayMode.Hints, ModifierKeys.Alt, keymap: GermanKeymap));
@@ -275,6 +278,27 @@ public class OverlayCapturePolicyTests
         Assert.Equal(
             OverlayKeyRoute.PassThroughAndCancel,
             Route(VkGermanSemicolon, OverlayMode.Hints, ModifierKeys.Alt, keymap: GermanKeymap));
+    }
+
+    [Fact]
+    public void UsKeymap_ExtraModifiersOnGridKey_CancelAndPassThrough()
+    {
+        var us = Keymap.UsDefault;
+        Assert.Equal(
+            OverlayKeyRoute.SuppressAndRoute,
+            Route(VirtualKeys.SemicolonUs, OverlayMode.Scanning, keymap: us));
+        Assert.Equal(
+            OverlayKeyRoute.SuppressAndRoute,
+            Route(VirtualKeys.SemicolonUs, OverlayMode.Hints, keymap: us));
+        foreach (var modifiers in new[] { ModifierKeys.Shift, ModifierKeys.Alt, ModifierKeys.Shift | ModifierKeys.Alt })
+        {
+            Assert.Equal(
+                OverlayKeyRoute.PassThroughAndCancel,
+                Route(VirtualKeys.SemicolonUs, OverlayMode.Scanning, modifiers, keymap: us));
+            Assert.Equal(
+                OverlayKeyRoute.PassThroughAndCancel,
+                Route(VirtualKeys.SemicolonUs, OverlayMode.Hints, modifiers, keymap: us));
+        }
     }
 
     [Fact]
@@ -356,6 +380,24 @@ public class OverlayCapturePolicyTests
         Assert.Equal(OverlayKeyRoute.SuppressAndRoute, Route(VirtualKeys.Left, OverlayMode.Nudge, keymap: RussianKeymap));
         Assert.Equal(OverlayKeyRoute.PassThroughAndCancel, Route(VkA, OverlayMode.Nudge, keymap: RussianKeymap));
         Assert.Equal(OverlayKeyRoute.PassThroughAndCancel, Route(VirtualKeys.Tab, OverlayMode.Hints, keymap: RussianKeymap));
+    }
+
+    [Fact]
+    public void RussianShiftedSemicolonFallbackKeymap_UsesUsPhysicalGridKey()
+    {
+        var keymap = new Keymap(new AppSettings(), TestLayouts.RussianShiftedSemicolon, TestLayouts.Us);
+        Assert.Equal(
+            OverlayKeyRoute.SuppressAndRoute,
+            Route(VirtualKeys.SemicolonUs, OverlayMode.Scanning, keymap: keymap));
+        Assert.Equal(
+            OverlayKeyRoute.SuppressAndRoute,
+            Route(VirtualKeys.SemicolonUs, OverlayMode.Hints, keymap: keymap));
+        Assert.Equal(
+            OverlayKeyRoute.PassThroughAndCancel,
+            Route(0x34, OverlayMode.Scanning, ModifierKeys.Shift, keymap: keymap));
+        Assert.Equal(
+            OverlayKeyRoute.PassThroughAndCancel,
+            Route(0x34, OverlayMode.Hints, ModifierKeys.Alt | ModifierKeys.Shift, keymap: keymap));
     }
 
     [Fact]

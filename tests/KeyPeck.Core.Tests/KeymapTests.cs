@@ -132,6 +132,26 @@ public class KeymapTests
     }
 
     [Fact]
+    public void RussianShiftedSemicolonFallback_GridTriggerLabelsAndNudgeUseUsPhysicalKeys()
+    {
+        var keymap = Map(TestLayouts.RussianShiftedSemicolon, TestLayouts.Us);
+        Assert.False(keymap.ProducesLatinLetters);
+        Assert.True(keymap.MatchesGridKey(VkSemicolon, ModifierKeys.None));
+        Assert.False(keymap.MatchesGridKey(VkSemicolon, ModifierKeys.Shift));
+        Assert.False(keymap.MatchesGridKey(0x34, ModifierKeys.Shift));
+        Assert.True(keymap.TryMatchTrigger(VkSemicolon, ModifierKeys.Alt, out var kind, out var guarded));
+        Assert.Equal(TriggerKind.AltSemicolon, kind);
+        Assert.False(guarded);
+        Assert.False(keymap.TryMatchTrigger(0x34, ModifierKeys.Alt | ModifierKeys.Shift, out _, out _));
+        Assert.False(keymap.TryMatchTrigger(VkSemicolon, ModifierKeys.Alt | ModifierKeys.Shift, out kind, out _));
+        Assert.Equal(TriggerKind.None, kind);
+        Assert.True(keymap.TryGetLabelCharacter(VkJ, out var label));
+        Assert.Equal('j', label);
+        Assert.True(keymap.MatchesNudgeKey(VkJ, ModifierKeys.None, out var direction));
+        Assert.Equal(NudgeDirection.Down, direction);
+    }
+
+    [Fact]
     public void RussianLayout_WithoutFallback_LabelsStillUseUsPhysicalPositions()
     {
         var keymap = Map(TestLayouts.Russian);

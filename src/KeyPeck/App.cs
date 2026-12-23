@@ -325,21 +325,20 @@ internal sealed class App : IDisposable
         ApplySettings(updated);
     }
 
-    private void OnSkipCurrentApp()
+    private void OnSkipCurrentApp(IntPtr target)
     {
-        var foreground = NativeMethods.GetForegroundWindow();
-        if (foreground == IntPtr.Zero)
+        if (target == IntPtr.Zero)
         {
             return;
         }
 
-        NativeMethods.GetWindowThreadProcessId(foreground, out var framePid);
+        NativeMethods.GetWindowThreadProcessId(target, out var framePid);
         if (framePid == 0 || framePid == Environment.ProcessId)
         {
             return;
         }
 
-        var appPid = ProcessResolver.ResolveAppProcessId(foreground, (int)framePid);
+        var appPid = ProcessResolver.ResolveAppProcessId(target, (int)framePid);
         if (appPid <= 0 || appPid == Environment.ProcessId)
         {
             return;

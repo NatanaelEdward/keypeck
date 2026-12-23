@@ -33,7 +33,7 @@ internal sealed class TrayIcon : IDisposable
 
     public event Action<bool>? SkipBrowsersToggled;
 
-    public event Action? SkipCurrentAppRequested;
+    public event Action<IntPtr>? SkipCurrentAppRequested;
 
     public event Action? SettingsRequested;
 
@@ -173,6 +173,9 @@ internal sealed class TrayIcon : IDisposable
 
     private void ShowMenu()
     {
+        // Capture before SetForegroundWindow(_owner): the tray owner/menu becomes
+        // foreground before the command fires, so it must not be the skip target.
+        var target = NativeMethods.GetForegroundWindow();
         NativeMethods.SetForegroundWindow(_owner);
         NativeMethods.GetCursorPos(out var cursor);
         var menu = NativeMethods.CreatePopupMenu();
@@ -207,7 +210,7 @@ internal sealed class TrayIcon : IDisposable
                 cursor.Y,
                 _owner,
                 IntPtr.Zero);
-            HandleCommand(command);
+            HandleCommand(command, target);
         }
         finally
         {
@@ -216,7 +219,7 @@ internal sealed class TrayIcon : IDisposable
         }
     }
 
-    private void HandleCommand(uint command)
+    private void HandleCommand(uint command, IntPtr target)
     {
         switch (command)
         {
@@ -229,7 +232,7 @@ internal sealed class TrayIcon : IDisposable
                 SkipBrowsersToggled?.Invoke(newValue);
                 break;
             case CmdSkipApp:
-                SkipCurrentAppRequested?.Invoke();
+                SkipCurrentAppRequested?.Invoke(target);
                 break;
             case CmdSettings:
                 SettingsRequested?.Invoke();

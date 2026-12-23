@@ -1721,6 +1721,64 @@ public class ShortcutStateMachineTests
         Assert.Equal(ModifierKeys.Shift, decision.OverlayModifiers);
     }
 
+    [Fact]
+    public void Overlay_ExtraModifiersOnGridKey_CancelAndPassThrough()
+    {
+        var usCtx = Ctx(
+            overlay: OverlayMode.Hints,
+            keymap: Keymap.UsDefault,
+            typingGuard: ThrowBool,
+            unconditional: ThrowBool);
+        var usMachine = new ShortcutStateMachine();
+        Press(usMachine, VirtualKeys.LShift, usCtx);
+
+        var usDecision = KeyDown(usMachine, VirtualKeys.SemicolonUs, usCtx);
+
+        Assert.Equal(HookDisposition.PassThrough, usDecision.Disposition);
+        Assert.Equal(ShortcutAction.None, usDecision.Action);
+        Assert.True(usDecision.CancelOverlay);
+
+        var germanCtx = Ctx(
+            overlay: OverlayMode.Scanning,
+            keymap: GermanKeymap,
+            typingGuard: ThrowBool,
+            unconditional: ThrowBool);
+        var germanMachine = new ShortcutStateMachine();
+        Press(germanMachine, VirtualKeys.LShift, germanCtx);
+        Press(germanMachine, VirtualKeys.LAlt, germanCtx);
+
+        var germanDecision = KeyDown(germanMachine, VkGermanSemicolon, germanCtx);
+
+        Assert.Equal(HookDisposition.PassThrough, germanDecision.Disposition);
+        Assert.Equal(ShortcutAction.None, germanDecision.Action);
+        Assert.True(germanDecision.CancelOverlay);
+    }
+
+    [Fact]
+    public void OverlayHints_WithGermanKeymap_RoutesGridKeyOnlyWithRequiredShift()
+    {
+        var ctx = Ctx(
+            overlay: OverlayMode.Hints,
+            keymap: GermanKeymap,
+            typingGuard: ThrowBool,
+            unconditional: ThrowBool);
+        var shiftedMachine = new ShortcutStateMachine();
+        Press(shiftedMachine, VirtualKeys.LShift, ctx);
+
+        var routed = KeyDown(shiftedMachine, VkGermanSemicolon, ctx);
+
+        Assert.Equal(HookDisposition.Suppress, routed.Disposition);
+        Assert.Equal(ShortcutAction.OverlayKey, routed.Action);
+        Assert.Equal(VkGermanSemicolon, routed.OverlayVirtualKey);
+        Assert.Equal(ModifierKeys.Shift, routed.OverlayModifiers);
+        Assert.False(routed.CancelOverlay);
+
+        var plainMachine = new ShortcutStateMachine();
+        var plain = KeyDown(plainMachine, VkGermanSemicolon, ctx);
+        Assert.Equal(HookDisposition.PassThrough, plain.Disposition);
+        Assert.True(plain.CancelOverlay);
+    }
+
     private static void AssertGlobalsPassThrough(ContextDecision decision)
     {
         AssertGlobalPassesThrough(decision, VirtualKeys.J);

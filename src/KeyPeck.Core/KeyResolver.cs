@@ -26,15 +26,15 @@ public static class KeyResolver
         if (key.Length == 1)
         {
             var target = char.ToLowerInvariant(key[0]);
-            var isLetter = target is >= 'a' and <= 'z';
-            var primary = isLetter && !layout.ProducesLatinLetters && fallbackLayout is not null
+            var primary = !layout.ProducesLatinLetters && fallbackLayout is not null
                 ? fallbackLayout
                 : layout;
+            var secondary = ReferenceEquals(primary, fallbackLayout) ? layout : fallbackLayout;
 
             if (primary.TryResolveCharacter(target, out var virtualKey, out var requiresShift)
-                || (fallbackLayout is not null
-                    && !ReferenceEquals(primary, fallbackLayout)
-                    && fallbackLayout.TryResolveCharacter(target, out virtualKey, out requiresShift)))
+                || (secondary is not null
+                    && !ReferenceEquals(secondary, primary)
+                    && secondary.TryResolveCharacter(target, out virtualKey, out requiresShift)))
             {
                 var modifiers = chord.Modifiers | (requiresShift ? ModifierKeys.Shift : ModifierKeys.None);
                 return new ResolvedBinding(virtualKey, modifiers);
