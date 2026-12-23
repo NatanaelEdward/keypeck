@@ -28,6 +28,7 @@ internal sealed class App : IDisposable
     private TypingGuard? _typingGuard;
     private bool _paused;
     private bool _settingsReadOnly;
+    private bool _firstRunPending;
     private bool _shuttingDown;
     private bool _sessionNotificationRegistered;
     private ContextReason _lastBlockedNoticeReason;
@@ -145,7 +146,8 @@ internal sealed class App : IDisposable
 
         if (firstRun)
         {
-            ShowFirstRunOnboarding(_tray, _settingsStore, _settings);
+            _firstRunPending = true;
+            TryShowPendingFirstRun();
         }
 
         if (openSettings)
@@ -271,6 +273,7 @@ internal sealed class App : IDisposable
             if (app._taskbarCreatedMessage != 0 && msg == app._taskbarCreatedMessage)
             {
                 app._tray?.HandleTaskbarCreated();
+                app.TryShowPendingFirstRun();
                 return IntPtr.Zero;
             }
 
@@ -516,6 +519,7 @@ internal sealed class App : IDisposable
         try
         {
             _settingsStore.Save(settings);
+            _firstRunPending = false;
             return true;
         }
         catch (Exception ex)
@@ -537,6 +541,17 @@ internal sealed class App : IDisposable
 
     internal const string FirstRunBalloonText =
         "KeyPeck is running — Shift+F or Alt+; shows hints. Right-click the tray icon for Settings.";
+
+    private void TryShowPendingFirstRun()
+    {
+        if (!_firstRunPending || _tray == null || !_tray.IsAdded)
+        {
+            return;
+        }
+
+        _firstRunPending = false;
+        ShowFirstRunOnboarding(_tray, _settingsStore, _settings);
+    }
 
     internal static void ShowFirstRunOnboarding(TrayIcon tray, SettingsStore store, AppSettings settings)
     {

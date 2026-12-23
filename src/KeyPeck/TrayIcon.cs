@@ -47,6 +47,8 @@ internal sealed class TrayIcon : IDisposable
 
     public event Action? QuitRequested;
 
+    public bool IsAdded => _added;
+
     public void HandleCallback(IntPtr lParam)
     {
         var message = lParam.ToInt32();
@@ -159,16 +161,17 @@ internal sealed class TrayIcon : IDisposable
             return;
         }
 
-        _pausedIcon = CreatePausedIcon(source);
+        _pausedIcon = CreatePausedIcon(source, out var error);
         if (_pausedIcon == IntPtr.Zero)
         {
-            DebugLog.Write($"Paused tray icon creation failed; using normal icon error={Marshal.GetLastWin32Error()}");
+            DebugLog.Write($"Paused tray icon creation failed; using normal icon error={error}");
         }
     }
 
     // Pure GDI: render the normal icon into a 32bpp DIB, dim it, draw a red slash, then wrap it as an HICON.
-    private static IntPtr CreatePausedIcon(IntPtr source)
+    private static IntPtr CreatePausedIcon(IntPtr source, out int error)
     {
+        error = 0;
         var cx = NativeMethods.GetSystemMetrics(NativeMethods.SM_CXSMICON);
         var cy = NativeMethods.GetSystemMetrics(NativeMethods.SM_CYSMICON);
         var width = cx > 0 ? Math.Clamp(cx, 16, 64) : 16;
@@ -176,6 +179,7 @@ internal sealed class TrayIcon : IDisposable
         var hdc = NativeMethods.CreateCompatibleDC(IntPtr.Zero);
         if (hdc == IntPtr.Zero)
         {
+            error = Marshal.GetLastWin32Error();
             return IntPtr.Zero;
         }
 
@@ -200,18 +204,21 @@ internal sealed class TrayIcon : IDisposable
             dib = NativeMethods.CreateDIBSection(hdc, ref bmi, 0, out var bits, IntPtr.Zero, 0);
             if (dib == IntPtr.Zero || bits == IntPtr.Zero)
             {
+                error = Marshal.GetLastWin32Error();
                 return IntPtr.Zero;
             }
 
             previous = NativeMethods.SelectObject(hdc, dib);
             if (previous == IntPtr.Zero || previous == new IntPtr(-1))
             {
+                error = Marshal.GetLastWin32Error();
                 previous = IntPtr.Zero;
                 return IntPtr.Zero;
             }
 
             if (!NativeMethods.DrawIconEx(hdc, 0, 0, source, width, height, 0, IntPtr.Zero, NativeMethods.DI_NORMAL))
             {
+                error = Marshal.GetLastWin32Error();
                 return IntPtr.Zero;
             }
 
@@ -225,18 +232,21 @@ internal sealed class TrayIcon : IDisposable
                 maskDib = NativeMethods.CreateDIBSection(hdc, ref bmi, 0, out var maskBits, IntPtr.Zero, 0);
                 if (maskDib == IntPtr.Zero || maskBits == IntPtr.Zero)
                 {
+                    error = Marshal.GetLastWin32Error();
                     return IntPtr.Zero;
                 }
 
                 previous = NativeMethods.SelectObject(hdc, maskDib);
                 if (previous == IntPtr.Zero || previous == new IntPtr(-1))
                 {
+                    error = Marshal.GetLastWin32Error();
                     previous = IntPtr.Zero;
                     return IntPtr.Zero;
                 }
 
                 if (!NativeMethods.DrawIconEx(hdc, 0, 0, source, width, height, 0, IntPtr.Zero, NativeMethods.DI_MASK))
                 {
+                    error = Marshal.GetLastWin32Error();
                     return IntPtr.Zero;
                 }
 
@@ -251,10 +261,16 @@ internal sealed class TrayIcon : IDisposable
 
             ApplyPausedOverlay(pixels, width, height);
             Marshal.Copy(pixels, 0, bits, pixels.Length);
+            if (previous != IntPtr.Zero)
+            {
+                NativeMethods.SelectObject(hdc, previous);
+                previous = IntPtr.Zero;
+            }
 
             mask = NativeMethods.CreateBitmap(width, height, 1, 1, new byte[((width + 15) / 16) * 2 * height]);
             if (mask == IntPtr.Zero)
             {
+                error = Marshal.GetLastWin32Error();
                 return IntPtr.Zero;
             }
 
@@ -264,7 +280,13 @@ internal sealed class TrayIcon : IDisposable
                 hbmMask = mask,
                 hbmColor = dib,
             };
-            return NativeMethods.CreateIconIndirect(ref info);
+            var icon = NativeMethods.CreateIconIndirect(ref info);
+            if (icon == IntPtr.Zero)
+            {
+                error = Marshal.GetLastWin32Error();
+            }
+
+            return icon;
         }
         finally
         {
@@ -326,17 +348,9 @@ internal sealed class TrayIcon : IDisposable
 
     private static void ApplyPausedOverlay(byte[] pixels, int width, int height)
     {
-        var anyAlpha = HasAnyAlpha(pixels);
         for (var i = 0; i < pixels.Length; i += 4)
         {
-            if (pixels[i + 3] == 0)
-            {
-                if (!anyAlpha && (pixels[i] != 0 || pixels[i + 1] != 0 || pixels[i + 2] != 0))
-                {
-                    pixels[i + 3] = 255;
-                }
-            }
-            else
+            if (pixels[i + 3] != 0)
             {
                 pixels[i + 3] = (byte)(pixels[i + 3] * 3 / 5);
             }

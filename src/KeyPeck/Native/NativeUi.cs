@@ -56,6 +56,7 @@ internal static partial class NativeMethods
     public const uint BS_AUTOCHECKBOX = 0x00000003;
     public const uint BS_DEFPUSHBUTTON = 0x00000001;
     public const uint BS_AUTORADIOBUTTON = 0x00000009;
+    public const uint BS_NOTIFY = 0x00004000;
     public const uint ES_MULTILINE = 0x0004;
     public const uint ES_AUTOVSCROLL = 0x0040;
     public const uint ES_AUTOHSCROLL = 0x0080;
@@ -82,7 +83,7 @@ internal static partial class NativeMethods
     public const uint EN_SETFOCUS = 0x0100;
     public const uint EN_CHANGE = 0x0300;
     public const uint CBN_EDITCHANGE = 0x0005;
-    public const uint CBN_SETFOCUS = 0x0009;
+    public const uint CBN_SETFOCUS = 0x0003;
     public const uint LBN_SETFOCUS = 0x0004;
 
     public const int GWL_STYLE = -16;
@@ -331,7 +332,7 @@ internal static partial class NativeMethods
     [DllImport("user32.dll")]
     public static extern IntPtr GetSysColorBrush(int nIndex);
 
-    [DllImport("gdi32.dll")]
+    [DllImport("gdi32.dll", SetLastError = true)]
     public static extern IntPtr SelectObject(IntPtr hdc, IntPtr hObject);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -396,7 +397,7 @@ internal static partial class NativeMethods
         IntPtr hSection,
         uint offset);
 
-    [DllImport("gdi32.dll")]
+    [DllImport("gdi32.dll", SetLastError = true)]
     public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
 
     [DllImport("gdi32.dll")]

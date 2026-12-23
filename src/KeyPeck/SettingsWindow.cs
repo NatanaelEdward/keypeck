@@ -459,15 +459,15 @@ internal static class SettingsWindow
         ResetHandles();
 
         const uint childStatic = NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.SS_NOPREFIX;
-        const uint childCheck = NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.BS_AUTOCHECKBOX;
-        const uint childButton = NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP;
+        const uint childCheck = NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.BS_AUTOCHECKBOX | NativeMethods.BS_NOTIFY;
+        const uint childButton = NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.BS_NOTIFY;
         const uint childEdit = NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.WS_BORDER | NativeMethods.ES_AUTOHSCROLL;
         const uint childReadOnly = NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.WS_BORDER
             | NativeMethods.WS_VSCROLL | NativeMethods.ES_MULTILINE | NativeMethods.ES_READONLY | NativeMethods.ES_AUTOVSCROLL;
 
         AddControl("STATIC", "Profile", childStatic, 16, 8, 286, 15, 0);
-        _safeRadio = AddControl("BUTTON", "Safe", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.WS_GROUP | NativeMethods.BS_AUTORADIOBUTTON, 16, 24, 286, 17, IdSafe);
-        _fullRadio = AddControl("BUTTON", "Full", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.BS_AUTORADIOBUTTON, 16, 42, 286, 17, IdFull);
+        _safeRadio = AddControl("BUTTON", "Safe", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.WS_GROUP | NativeMethods.BS_AUTORADIOBUTTON | NativeMethods.BS_NOTIFY, 16, 24, 286, 17, IdSafe);
+        _fullRadio = AddControl("BUTTON", "Full", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.BS_AUTORADIOBUTTON | NativeMethods.BS_NOTIFY, 16, 42, 286, 17, IdFull);
         AddControl("STATIC", "Safe passes global keys through to apps. Full runs the actions you enable below. Hints work in both profiles.", childStatic, 16, 61, 286, 30, 0);
         AddControl("STATIC", "Triggers", childStatic, 16, 95, 286, 15, 0);
         _shiftFCheck = AddControl("BUTTON", "Enable Shift+F (passes through while typing)", childCheck | NativeMethods.WS_GROUP, 16, 111, 286, 17, IdShiftF);
