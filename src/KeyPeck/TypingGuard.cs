@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text;
 using KeyPeck.Core;
@@ -13,6 +14,7 @@ internal sealed class TypingGuard : IDisposable
     private const int FallbackRefreshIntervalMs = 1500;
 
     private static readonly int GuiThreadInfoSize = Marshal.SizeOf<NativeMethods.GUITHREADINFO>();
+    private static readonly ConcurrentDictionary<long, bool> ImeLayoutCache = new();
 
     private readonly FocusMonitor _monitor;
     private readonly NativeMethods.WinEventProc _winEventProc;
@@ -129,9 +131,18 @@ internal sealed class TypingGuard : IDisposable
             return true;
         }
 
-        if (snapshot.ImeActive || snapshot.ElevatedAboveSelf || IsImeLayoutActive(threadId))
+        if (snapshot.Foreground == foreground)
         {
-            return true;
+            if (snapshot.ImeActive || snapshot.ElevatedAboveSelf)
+            {
+                return true;
+            }
+
+            if (snapshot.Hkl != NativeMethods.GetKeyboardLayout(threadId).ToInt64())
+            {
+                _monitor.RequestRefresh();
+                return true;
+            }
         }
 
         if (snapshot.Foreground == foreground
@@ -171,7 +182,7 @@ internal sealed class TypingGuard : IDisposable
         }
 
         var threadId = NativeMethods.GetWindowThreadProcessId(foreground, out var pid);
-        if (pid == Environment.ProcessId || IsImeLayoutActive(threadId))
+        if (pid == Environment.ProcessId)
         {
             return;
         }
@@ -185,6 +196,12 @@ internal sealed class TypingGuard : IDisposable
 
         if (snapshot.ImeActive || snapshot.ElevatedAboveSelf)
         {
+            return;
+        }
+
+        if (snapshot.Hkl != NativeMethods.GetKeyboardLayout(threadId).ToInt64())
+        {
+            _monitor.RequestRefresh();
             return;
         }
 
@@ -263,54 +280,55 @@ internal sealed class TypingGuard : IDisposable
         _ => FocusKind.Other,
     };
 
-    private static bool IsImeLayoutActive(uint threadId)
+    private static IntPtr GetThreadHkl(uint threadId)
     {
         if (threadId == 0)
         {
-            return false;
+            return IntPtr.Zero;
         }
 
         try
         {
-            var layout = NativeMethods.GetKeyboardLayout(threadId);
-            if (layout == IntPtr.Zero)
-            {
-                return false;
-            }
-
-            // ImmIsIME returned true for the US layout on Win11, so check for an IME file instead.
-            var name = new StringBuilder(256);
-            return NativeMethods.ImmGetIMEFileNameW(layout, name, name.Capacity) > 0;
+            return NativeMethods.GetKeyboardLayout(threadId);
         }
         catch
         {
-            return false;
+            return IntPtr.Zero;
         }
     }
 
-    private static bool IsImeOpen(IntPtr foreground)
+    // Worker-only: resolving an IME layout allocates and calls IMM32, so cache per HKL.
+    private static bool IsImeLayout(IntPtr layout)
     {
-        try
-        {
-            var himc = NativeMethods.ImmGetContext(foreground);
-            if (himc == IntPtr.Zero)
-            {
-                return false;
-            }
-
-            try
-            {
-                return NativeMethods.ImmGetOpenStatus(himc);
-            }
-            finally
-            {
-                NativeMethods.ImmReleaseContext(foreground, himc);
-            }
-        }
-        catch
+        if (layout == IntPtr.Zero)
         {
             return false;
         }
+
+        var key = layout.ToInt64();
+        if (ImeLayoutCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        bool resolved;
+        try
+        {
+            var name = new StringBuilder(256);
+            resolved = NativeMethods.ImmGetIMEFileNameW(layout, name, name.Capacity) > 0;
+        }
+        catch
+        {
+            resolved = false;
+        }
+
+        if (ImeLayoutCache.Count > 64)
+        {
+            ImeLayoutCache.Clear();
+        }
+
+        ImeLayoutCache[key] = resolved;
+        return resolved;
     }
 
     private sealed record FocusState(
@@ -323,7 +341,8 @@ internal sealed class TypingGuard : IDisposable
         bool Editable,
         FocusKind Kind,
         bool ImeActive = false,
-        bool ElevatedAboveSelf = false);
+        bool ElevatedAboveSelf = false,
+        long Hkl = 0);
 
     // One warm worker keeps a UI Automation client and publishes an immutable
     // snapshot of the foreground/focus state. WinEvent focus changes wake it;
@@ -429,20 +448,14 @@ internal sealed class TypingGuard : IDisposable
             }
 
             fallbackStop?.Set();
-            if (fallbackThread != null)
+            try
             {
-                if (fallbackThread.Join(1000))
+                if (fallbackThread != null)
                 {
-                    try
-                    {
-                        fallbackStop?.Dispose();
-                    }
-                    catch
-                    {
-                    }
+                    fallbackThread.Join(1000);
                 }
             }
-            else
+            finally
             {
                 try
                 {
@@ -521,8 +534,15 @@ internal sealed class TypingGuard : IDisposable
                     return;
                 }
 
+                // Prune workers that actually exited before counting live abandoned ones.
+                _abandoned.RemoveAll(static item => !item.IsAlive);
                 if (worker != null)
                 {
+                    if (worker.IsAlive && _abandoned.Count >= MaxAbandonedWorkers)
+                    {
+                        return;
+                    }
+
                     worker.Abandon();
                     if (worker.IsAlive)
                     {
@@ -532,9 +552,6 @@ internal sealed class TypingGuard : IDisposable
                     _worker = null;
                 }
 
-                // Prune workers that actually exited so a later request can replace them,
-                // while live stuck workers stay capped.
-                _abandoned.RemoveAll(static item => !item.IsAlive);
                 if (_abandoned.Count >= MaxAbandonedWorkers)
                 {
                     return;
@@ -646,7 +663,8 @@ internal sealed class TypingGuard : IDisposable
                         return;
                     }
 
-                    Volatile.Write(ref _monitor._snapshot, state);
+                    // Stamp publication time after a slow probe so staleness reflects the publish, not probe start.
+                    Volatile.Write(ref _monitor._snapshot, state with { Ticks = Environment.TickCount64 });
                     if (Volatile.Read(ref _monitor._version) == version)
                     {
                         return;
@@ -674,9 +692,16 @@ internal sealed class TypingGuard : IDisposable
 
                 var focusHwnd = GetFocusHwnd(threadId);
                 var framePidInt = (int)framePid;
-                var appPid = ProcessResolver.ResolveAppProcessId(foreground, framePidInt);
-                var imeActive = IsImeLayoutActive(threadId) || IsImeOpen(foreground);
+                var foregroundHkl = GetThreadHkl(threadId);
+                var appPid = ProcessResolver.ResolveAppProcessId(
+                    foreground,
+                    framePidInt,
+                    out _,
+                    out var hostedThreadId);
+                var imeActive = IsImeLayout(foregroundHkl)
+                    || (hostedThreadId != 0 && IsImeLayout(GetThreadHkl(hostedThreadId)));
                 var elevatedAboveSelf = ProcessResolver.IsElevatedAboveSelf(framePidInt);
+                var hkl = foregroundHkl.ToInt64();
                 var processName = ProcessNames.GetName(appPid);
                 if (_monitor._getSettings().ShouldSkipProcess(processName))
                 {
@@ -695,7 +720,8 @@ internal sealed class TypingGuard : IDisposable
                         false,
                         FocusKind.Unknown,
                         imeActive,
-                        elevatedAboveSelf);
+                        elevatedAboveSelf,
+                        hkl);
                 }
 
                 var legacyClass = GetLegacyFocusClass(focusHwnd);
@@ -716,7 +742,8 @@ internal sealed class TypingGuard : IDisposable
                         !imeActive && !elevatedAboveSelf,
                         FocusKind.Edit,
                         imeActive,
-                        elevatedAboveSelf);
+                        elevatedAboveSelf,
+                        hkl);
                 }
 
                 var kind = FocusKind.Unknown;
@@ -782,7 +809,8 @@ internal sealed class TypingGuard : IDisposable
                     editable,
                     kind,
                     imeActive,
-                    elevatedAboveSelf);
+                    elevatedAboveSelf,
+                    hkl);
             }
 
             private void BlurFocusedEdit()

@@ -46,6 +46,14 @@ public class TypingGuardPolicyTests
         Assert.True(TypingGuardPolicy.ShouldPassThrough(new FocusSnapshot(FocusKind.Document, null, TimedOut: true)));
     }
 
+    [Fact]
+    public void FocusSnapshot_Defaults_ImeAndElevationFalse()
+    {
+        var snapshot = new FocusSnapshot(FocusKind.Edit, null);
+        Assert.False(snapshot.ImeActive);
+        Assert.False(snapshot.ElevatedAboveSelf);
+    }
+
     [Theory]
     [InlineData(FocusKind.Document)]
     [InlineData(FocusKind.Button)]

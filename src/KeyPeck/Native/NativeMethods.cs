@@ -266,23 +266,8 @@ internal static partial class NativeMethods
     [DllImport("user32.dll")]
     public static extern IntPtr GetKeyboardLayout(uint idThread);
 
-    [DllImport("imm32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool ImmIsIME(IntPtr hkl);
-
     [DllImport("imm32.dll", CharSet = CharSet.Unicode)]
     public static extern int ImmGetIMEFileNameW(IntPtr hkl, StringBuilder lpszFileName, int uBufLen);
-
-    [DllImport("imm32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool ImmGetOpenStatus(IntPtr himc);
-
-    [DllImport("imm32.dll")]
-    public static extern IntPtr ImmGetContext(IntPtr hwnd);
-
-    [DllImport("imm32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool ImmReleaseContext(IntPtr hwnd, IntPtr himc);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr GetModuleHandleW(string? lpModuleName);

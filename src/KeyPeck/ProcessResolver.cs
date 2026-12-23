@@ -12,8 +12,17 @@ internal static class ProcessResolver
 
     // ApplicationFrameHost owns a UWP frame; the hosted app runs in a
     // Windows.UI.Core.CoreWindow child process. Non-UWP windows return framePid.
-    public static int ResolveAppProcessId(IntPtr foreground, int framePid)
+    public static int ResolveAppProcessId(IntPtr foreground, int framePid) =>
+        ResolveAppProcessId(foreground, framePid, out _, out _);
+
+    public static int ResolveAppProcessId(
+        IntPtr foreground,
+        int framePid,
+        out IntPtr coreWindow,
+        out uint coreWindowThreadId)
     {
+        coreWindow = IntPtr.Zero;
+        coreWindowThreadId = 0;
         if (foreground == IntPtr.Zero || framePid <= 0)
         {
             return framePid;
@@ -35,6 +44,8 @@ internal static class ProcessResolver
         }
 
         var hostedPid = 0;
+        var hostedWindow = IntPtr.Zero;
+        uint hostedThread = 0;
         NativeMethods.EnumWindowsProc callback = (child, _) =>
         {
             try
@@ -48,13 +59,15 @@ internal static class ProcessResolver
                     return true;
                 }
 
-                NativeMethods.GetWindowThreadProcessId(child, out var childPid);
+                var childThread = NativeMethods.GetWindowThreadProcessId(child, out var childPid);
                 if (childPid == 0 || childPid == (uint)framePid)
                 {
                     return true;
                 }
 
                 hostedPid = (int)childPid;
+                hostedWindow = child;
+                hostedThread = childThread;
                 return false;
             }
             catch
@@ -76,7 +89,14 @@ internal static class ProcessResolver
             GC.KeepAlive(callback);
         }
 
-        return hostedPid > 0 ? hostedPid : framePid;
+        if (hostedPid > 0)
+        {
+            coreWindow = hostedWindow;
+            coreWindowThreadId = hostedThread;
+            return hostedPid;
+        }
+
+        return framePid;
     }
 
     public static bool IsElevatedAboveSelf(int pid)
