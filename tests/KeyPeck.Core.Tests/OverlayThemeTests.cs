@@ -18,23 +18,61 @@ public class OverlayThemeTests
     }
 
     [Fact]
-    public void HighContrast_MapsSystemColorsExactly()
+    public void HighContrast_MapsOpaqueArgbColorsExactly()
     {
         var palette = OverlayTheme.HighContrast(
-            window: 0x00123456,
+            window: unchecked((int)0xFF123456),
+            windowText: unchecked((int)0xFF000000),
+            btnFace: unchecked((int)0xFFF0F0F0),
+            btnText: unchecked((int)0xFF111111),
+            highlight: unchecked((int)0xFF0078D4),
+            highlightText: unchecked((int)0xFFFFFFFF));
+
+        Assert.Equal(unchecked((int)0xFF0078D4), palette.BadgeBack);
+        Assert.Equal(unchecked((int)0xFFFFFFFF), palette.BadgeText);
+        Assert.Equal(unchecked((int)0xFFFFFFFF), palette.BadgePrefix);
+        Assert.Equal(unchecked((int)0xFF000000), palette.Border);
+        Assert.Equal(0x40000000, palette.Dim);
+        Assert.Equal(unchecked((int)0xFF000000), palette.GridLine);
+        Assert.NotEqual(OverlayTheme.Default, palette);
+    }
+
+    [Theory]
+    [InlineData(unchecked((int)0x00D47800), unchecked((int)0xFF0078D4))]
+    [InlineData(0x00000000, unchecked((int)0xFF000000))]
+    [InlineData(0x00FFFFFF, unchecked((int)0xFFFFFFFF))]
+    [InlineData(0x00123456, unchecked((int)0xFF563412))]
+    [InlineData(0x007F00FF, unchecked((int)0xFFFF007F))]
+    public void FromColorRef_ConvertsBgrColorRefToOpaqueArgb(int colorRef, int expectedArgb)
+    {
+        Assert.Equal(expectedArgb, OverlayTheme.FromColorRef(colorRef));
+    }
+
+    [Fact]
+    public void FromColorRef_IgnoresHighByteOfColorRef()
+    {
+        Assert.Equal(
+            unchecked((int)0xFF0078D4),
+            OverlayTheme.FromColorRef(unchecked((int)0xABD47800)));
+    }
+
+    [Fact]
+    public void HighContrastFromColorRefs_EndToEndMapsBaselineSystemColors()
+    {
+        var palette = OverlayTheme.HighContrastFromColorRefs(
+            window: 0x00FFFFFF,
             windowText: 0x00000000,
             btnFace: 0x00F0F0F0,
-            btnText: 0x00111111,
+            btnText: 0x00000000,
             highlight: 0x00D47800,
             highlightText: 0x00FFFFFF);
 
-        Assert.Equal(0x00D47800, palette.BadgeBack);
-        Assert.Equal(0x00FFFFFF, palette.BadgeText);
-        Assert.Equal(0x00FFFFFF, palette.BadgePrefix);
-        Assert.Equal(0x00000000, palette.Border);
+        Assert.Equal(unchecked((int)0xFF0078D4), palette.BadgeBack);
+        Assert.Equal(unchecked((int)0xFFFFFFFF), palette.BadgeText);
+        Assert.Equal(unchecked((int)0xFFFFFFFF), palette.BadgePrefix);
+        Assert.Equal(unchecked((int)0xFF000000), palette.Border);
         Assert.Equal(0x40000000, palette.Dim);
-        Assert.Equal(0x00000000, palette.GridLine);
-        Assert.NotEqual(OverlayTheme.Default, palette);
+        Assert.Equal(unchecked((int)0xFF000000), palette.GridLine);
     }
 
     [Theory]

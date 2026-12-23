@@ -592,8 +592,13 @@ internal static partial class NativeMethods
 
             return (highContrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
         }
-        catch
+        catch (Exception ex)
         {
+            if (DebugLog.Enabled)
+            {
+                DebugLog.Write("SPI_GETHIGHCONTRAST failed: " + ex.GetType().Name);
+            }
+
             return false;
         }
     }

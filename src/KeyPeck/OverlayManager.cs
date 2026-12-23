@@ -352,17 +352,17 @@ internal sealed class OverlayManager : IDisposable
             return OverlayTheme.Default;
         }
 
-        return OverlayTheme.HighContrast(
-            ToArgb(NativeMethods.COLOR_WINDOW),
-            ToArgb(NativeMethods.COLOR_WINDOWTEXT),
-            ToArgb(NativeMethods.COLOR_BTNFACE),
-            ToArgb(NativeMethods.COLOR_BTNTEXT),
-            ToArgb(NativeMethods.COLOR_HIGHLIGHT),
-            ToArgb(NativeMethods.COLOR_HIGHLIGHTTEXT));
+        return OverlayTheme.HighContrastFromColorRefs(
+            SysColor(NativeMethods.COLOR_WINDOW),
+            SysColor(NativeMethods.COLOR_WINDOWTEXT),
+            SysColor(NativeMethods.COLOR_BTNFACE),
+            SysColor(NativeMethods.COLOR_BTNTEXT),
+            SysColor(NativeMethods.COLOR_HIGHLIGHT),
+            SysColor(NativeMethods.COLOR_HIGHLIGHTTEXT));
     }
 
-    private static int ToArgb(int colorIndex) =>
-        unchecked((int)(0xFF000000 | NativeMethods.GetSysColor(colorIndex)));
+    private static int SysColor(int colorIndex) =>
+        unchecked((int)NativeMethods.GetSysColor(colorIndex));
 
     private static (int Width, int Height) HintBadgeSize(string label, MonitorInfo monitor, double badgeScale) =>
         OverlayMetrics.HintBadgeSize(label, monitor.DpiScaleX, monitor.DpiScaleY, badgeScale);

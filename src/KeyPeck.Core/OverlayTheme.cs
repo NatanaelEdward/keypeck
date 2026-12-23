@@ -25,6 +25,26 @@ public static class OverlayTheme
         windowText,
         0x40000000,
         windowText);
+
+    public static int FromColorRef(int colorRef) =>
+        unchecked((int)(0xFF000000u
+            | ((uint)(colorRef & 0xFF) << 16)
+            | (uint)(colorRef & 0xFF00)
+            | ((uint)(colorRef >> 16) & 0xFF)));
+
+    public static OverlayPalette HighContrastFromColorRefs(
+        int window,
+        int windowText,
+        int btnFace,
+        int btnText,
+        int highlight,
+        int highlightText) => HighContrast(
+        FromColorRef(window),
+        FromColorRef(windowText),
+        FromColorRef(btnFace),
+        FromColorRef(btnText),
+        FromColorRef(highlight),
+        FromColorRef(highlightText));
 }
 
 public static class OverlayMetrics
