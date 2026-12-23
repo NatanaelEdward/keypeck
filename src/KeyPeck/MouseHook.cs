@@ -155,7 +155,9 @@ internal sealed class MouseHook : IDisposable
             if (message is NativeMethods.WM_LBUTTONDOWN
                 or NativeMethods.WM_RBUTTONDOWN
                 or NativeMethods.WM_MBUTTONDOWN
-                or NativeMethods.WM_XBUTTONDOWN)
+                or NativeMethods.WM_XBUTTONDOWN
+                or NativeMethods.WM_MOUSEWHEEL
+                or NativeMethods.WM_MOUSEHWHEEL)
             {
                 try
                 {

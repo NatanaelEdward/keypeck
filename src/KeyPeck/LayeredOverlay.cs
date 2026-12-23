@@ -47,6 +47,8 @@ internal sealed class LayeredOverlay : IDisposable
     private bool _shown;
     private PixelRect _windowBounds;
 
+    public bool IsValid { get; private set; }
+
     public LayeredOverlay()
     {
         EnsureClassRegistered();
@@ -64,9 +66,10 @@ internal sealed class LayeredOverlay : IDisposable
             IntPtr.Zero,
             NativeMethods.GetModuleHandleW(null),
             IntPtr.Zero);
+        IsValid = _hwnd != IntPtr.Zero;
     }
 
-    public void Render(
+    public bool TryRender(
         PixelRect windowBounds,
         IReadOnlyList<OverlayBadge> badges,
         IReadOnlyList<GridCell>? cells,
@@ -74,55 +77,69 @@ internal sealed class LayeredOverlay : IDisposable
         double scaleX,
         double scaleY)
     {
-        if (_hwnd == IntPtr.Zero || windowBounds.Width <= 0 || windowBounds.Height <= 0)
+        if (!IsValid
+            || _hwnd == IntPtr.Zero
+            || windowBounds.Width <= 0
+            || windowBounds.Height <= 0
+            || !EnsureSurface(windowBounds.Width, windowBounds.Height))
         {
-            return;
+            return false;
         }
 
-        if (!EnsureSurface(windowBounds.Width, windowBounds.Height))
+        try
         {
-            return;
-        }
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            var graphics = _graphics!;
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            graphics.Clear(Color.Transparent);
 
-        var started = System.Diagnostics.Stopwatch.GetTimestamp();
-        var graphics = _graphics!;
-        graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        graphics.Clear(Color.Transparent);
-
-        if (dim)
-        {
-            graphics.FillRectangle(DimBrush, 0, 0, windowBounds.Width, windowBounds.Height);
-        }
-
-        if (cells is { Count: > 0 })
-        {
-            DrawGridLines(graphics, cells, windowBounds, scaleX);
-        }
-
-        if (badges.Count > 0)
-        {
-            EnsureFonts(scaleX, scaleY);
-            foreach (var badge in badges)
+            if (dim)
             {
-                DrawBadge(
-                    graphics,
-                    badge,
-                    windowBounds,
-                    badge.IsGrid ? _gridFont! : _hintFont!,
-                    _borderPen!,
-                    BadgeFormat,
-                    scaleX,
-                    scaleY);
+                graphics.FillRectangle(DimBrush, 0, 0, windowBounds.Width, windowBounds.Height);
             }
-        }
 
-        graphics.Flush(FlushIntention.Sync);
-        Upload(windowBounds);
-        if (DebugLog.Enabled)
+            if (cells is { Count: > 0 })
+            {
+                DrawGridLines(graphics, cells, windowBounds, scaleX);
+            }
+
+            if (badges.Count > 0)
+            {
+                EnsureFonts(scaleX, scaleY);
+                foreach (var badge in badges)
+                {
+                    DrawBadge(
+                        graphics,
+                        badge,
+                        windowBounds,
+                        badge.IsGrid ? _gridFont! : _hintFont!,
+                        _borderPen!,
+                        BadgeFormat,
+                        scaleX,
+                        scaleY);
+                }
+            }
+
+            graphics.Flush(FlushIntention.Sync);
+            if (!Upload(windowBounds))
+            {
+                DebugLog.Write("Overlay upload failed");
+                return false;
+            }
+
+            if (DebugLog.Enabled)
+            {
+                var ms = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                DebugLog.Write($"Overlay render {windowBounds.Width}x{windowBounds.Height} badges={badges.Count} surface={_surfaceWidth}x{_surfaceHeight} ms={ms:F1}");
+            }
+
+            return true;
+        }
+        catch (Exception ex)
         {
-            var ms = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-            DebugLog.Write($"Overlay render {windowBounds.Width}x{windowBounds.Height} badges={badges.Count} surface={_surfaceWidth}x{_surfaceHeight} ms={ms:F1}");
+            DebugLog.Write("Overlay render failed: " + ex.GetType().Name);
+            return false;
         }
     }
 
@@ -135,6 +152,8 @@ internal sealed class LayeredOverlay : IDisposable
             NativeMethods.DestroyWindow(_hwnd);
             _hwnd = IntPtr.Zero;
         }
+
+        IsValid = false;
     }
 
     private static StringFormat CreateBadgeFormat()
@@ -270,17 +289,17 @@ internal sealed class LayeredOverlay : IDisposable
         _borderPen = null;
     }
 
-    private void Upload(PixelRect windowBounds)
+    private bool Upload(PixelRect windowBounds)
     {
         if (_memoryDc == IntPtr.Zero)
         {
-            return;
+            return false;
         }
 
         var screenDc = NativeMethods.GetDC(IntPtr.Zero);
         if (screenDc == IntPtr.Zero)
         {
-            return;
+            return false;
         }
 
         try
@@ -296,7 +315,7 @@ internal sealed class LayeredOverlay : IDisposable
                 AlphaFormat = NativeMethods.AC_SRC_ALPHA,
             };
 
-            NativeMethods.UpdateLayeredWindow(
+            if (!NativeMethods.UpdateLayeredWindow(
                 _hwnd,
                 screenDc,
                 ref destination,
@@ -305,7 +324,10 @@ internal sealed class LayeredOverlay : IDisposable
                 ref source,
                 0,
                 ref blend,
-                NativeMethods.ULW_ALPHA);
+                NativeMethods.ULW_ALPHA))
+            {
+                return false;
+            }
         }
         finally
         {
@@ -315,17 +337,23 @@ internal sealed class LayeredOverlay : IDisposable
         if (!_shown || _windowBounds != windowBounds)
         {
             NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWNOACTIVATE);
-            NativeMethods.SetWindowPos(
+            if (!NativeMethods.SetWindowPos(
                 _hwnd,
                 NativeMethods.HWND_TOPMOST,
                 windowBounds.X,
                 windowBounds.Y,
                 windowBounds.Width,
                 windowBounds.Height,
-                NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+                NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW))
+            {
+                return false;
+            }
+
             _shown = true;
             _windowBounds = windowBounds;
         }
+
+        return true;
     }
 
     private static void DrawGridLines(Graphics graphics, IReadOnlyList<GridCell> cells, PixelRect windowBounds, double scaleX)

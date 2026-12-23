@@ -9,29 +9,19 @@ internal sealed class HintController : IDisposable
     private const int ActionDelayMilliseconds = 40;
     private const uint ForegroundTimerId = 1;
 
-    private enum State
-    {
-        Idle,
-        Scanning,
-        Hints,
-        Grid,
-        Nudge,
-    }
-
     private readonly UiDispatcher _dispatcher;
     private readonly IntPtr _timerWindow;
     private readonly UiaScanner _scanner;
     private readonly ActionExecutor _executor;
     private readonly OverlayManager _overlays;
     private readonly MouseHook _mouseHook;
+    private readonly HintSessionState _session = new();
 
-    private volatile State _state = State.Idle;
-    private int _activeFlag;
+    private int _startPending;
     private volatile bool _paused;
     private IntPtr _foregroundHwnd;
     private MonitorInfo? _activeMonitor;
     private CancellationTokenSource? _scanCts;
-    private int _generation;
     private IReadOnlyList<HintTarget> _targets = Array.Empty<HintTarget>();
     private IReadOnlyList<string> _labels = Array.Empty<string>();
     private HintMatcher? _matcher;
@@ -57,30 +47,34 @@ internal sealed class HintController : IDisposable
         _mouseHook.CancelRequested = () => _dispatcher.Post(Cancel);
     }
 
-    public bool IsActive => Volatile.Read(ref _activeFlag) != 0;
+    public bool IsActive => _session.IsActive;
 
     public bool IsPaused => _paused;
 
-    public OverlayMode Mode => _state switch
+    public OverlayMode Mode => _session.Phase switch
     {
-        State.Scanning => OverlayMode.Scanning,
-        State.Hints => OverlayMode.Hints,
-        State.Grid => OverlayMode.Grid,
-        State.Nudge => OverlayMode.Nudge,
-        _ => IsActive ? OverlayMode.Scanning : OverlayMode.None,
+        HintPhase.Scanning => OverlayMode.Scanning,
+        HintPhase.Hints => OverlayMode.Hints,
+        HintPhase.Grid => OverlayMode.Grid,
+        HintPhase.Nudge => OverlayMode.Nudge,
+        _ when Volatile.Read(ref _startPending) != 0 && !_paused => OverlayMode.Scanning,
+        _ => OverlayMode.None,
     };
 
     public Action? ForegroundChanged { get; set; }
 
     public void RequestHintMode()
     {
-        if (_paused || Interlocked.CompareExchange(ref _activeFlag, 1, 0) != 0)
+        if (_paused || _session.IsActive)
         {
-            DebugLog.Write($"RequestHintMode ignored paused={_paused} active={IsActive}");
             return;
         }
 
-        DebugLog.Write("RequestHintMode accepted");
+        if (Interlocked.CompareExchange(ref _startPending, 1, 0) != 0)
+        {
+            return;
+        }
+
         _dispatcher.Post(StartHintMode);
     }
 
@@ -93,7 +87,7 @@ internal sealed class HintController : IDisposable
     {
         _dispatcher.Post(() =>
         {
-            if (_state == State.Idle && !_paused)
+            if (!_session.IsActive && !_paused)
             {
                 _executor.Scroll(down, center);
             }
@@ -104,7 +98,7 @@ internal sealed class HintController : IDisposable
     {
         _dispatcher.Post(() =>
         {
-            if (_state == State.Idle && !_paused)
+            if (!_session.IsActive && !_paused)
             {
                 _executor.Navigate(back);
             }
@@ -115,7 +109,7 @@ internal sealed class HintController : IDisposable
     {
         _dispatcher.Post(() =>
         {
-            if (_state == State.Idle && !_paused)
+            if (!_session.IsActive && !_paused)
             {
                 _ = _executor.FocusFirstInputAsync();
             }
@@ -128,7 +122,7 @@ internal sealed class HintController : IDisposable
         {
             if (DebugLog.Enabled)
             {
-                DebugLog.Write($"HandleHookKey vk=0x{vkCode:X2} state={_state}");
+                DebugLog.Write($"HandleHookKey vk=0x{vkCode:X2} phase={_session.Phase}");
             }
 
             _dispatcher.Post(() => ProcessKey(vkCode, shift, alt));
@@ -147,7 +141,7 @@ internal sealed class HintController : IDisposable
     public void OnForegroundTimer()
     {
         var current = NativeMethods.GetForegroundWindow();
-        if (_state != State.Idle && current != _foregroundHwnd)
+        if (_session.IsActive && current != _foregroundHwnd)
         {
             DebugLog.Write($"Foreground changed 0x{_foregroundHwnd.ToInt64():X} -> 0x{current.ToInt64():X}; cancelling");
             Cancel();
@@ -169,38 +163,43 @@ internal sealed class HintController : IDisposable
 
     private void StartHintMode()
     {
+        if (Interlocked.Exchange(ref _startPending, 0) == 0)
+        {
+            return;
+        }
+
         try
         {
-            if (Volatile.Read(ref _activeFlag) == 0)
+            if (_paused || _session.IsActive)
+            {
+                DebugLog.Write($"StartHintMode ignored paused={_paused} active={IsActive}");
+                return;
+            }
+
+            var foregroundHwnd = NativeMethods.GetForegroundWindow();
+            if (foregroundHwnd == IntPtr.Zero)
+            {
+                DebugLog.Write("StartHintMode ignored: no foreground window");
+                return;
+            }
+
+            var generation = _session.TryStart();
+            if (generation == 0)
             {
                 return;
             }
 
-            if (_paused)
-            {
-                SetInactive();
-                return;
-            }
-
-            _foregroundHwnd = NativeMethods.GetForegroundWindow();
-            if (_foregroundHwnd == IntPtr.Zero)
-            {
-                SetInactive();
-                return;
-            }
-
-            _activeMonitor = _overlays.GetMonitorForWindow(_foregroundHwnd);
-            DebugLog.Write($"StartHintMode foreground=0x{_foregroundHwnd.ToInt64():X} monitor={_activeMonitor.Bounds}");
-            _generation++;
+            var activeMonitor = _overlays.GetMonitorForWindow(foregroundHwnd);
+            _foregroundHwnd = foregroundHwnd;
+            _activeMonitor = activeMonitor;
+            DebugLog.Write($"StartHintMode foreground=0x{foregroundHwnd.ToInt64():X} monitor={activeMonitor.Bounds}");
             _scanCts?.Cancel();
             _scanCts = new CancellationTokenSource();
-            _state = State.Scanning;
             _mouseHook.Install();
             NativeMethods.SetTimer(_timerWindow, new UIntPtr(ForegroundTimerId), 150, IntPtr.Zero);
 
-            var generation = _generation;
             var cts = _scanCts;
-            _ = RunScanAsync(generation, _foregroundHwnd, cts);
+            _ = RunScanAsync(generation, foregroundHwnd, cts);
         }
         catch (Exception ex)
         {
@@ -215,7 +214,7 @@ internal sealed class HintController : IDisposable
         {
             var scanTask = _scanner.ScanAsync(foregroundHwnd, cts.Token);
             var completed = await Task.WhenAny(scanTask, Task.Delay(ScanTimeoutMilliseconds, cts.Token)).ConfigureAwait(false);
-            if (generation != _generation || _state != State.Scanning)
+            if (!_session.IsCurrent(generation, HintPhase.Scanning))
             {
                 Observe(scanTask);
                 return;
@@ -225,13 +224,8 @@ internal sealed class HintController : IDisposable
             {
                 cts.Cancel();
                 Observe(scanTask);
-                _dispatcher.Post(() =>
-                {
-                    if (generation == _generation && _state == State.Scanning && IsActive)
-                    {
-                        EnterGrid();
-                    }
-                });
+                DebugLog.Write("Scan timed out; falling back to grid");
+                PostGridFallback(generation, foregroundHwnd);
                 return;
             }
 
@@ -252,51 +246,66 @@ internal sealed class HintController : IDisposable
             if (targets == null)
             {
                 DebugLog.Write("Scan busy; falling back to grid");
-                _dispatcher.Post(() =>
-                {
-                    if (generation == _generation && _state == State.Scanning && IsActive)
-                    {
-                        EnterGrid();
-                    }
-                });
+                PostGridFallback(generation, foregroundHwnd);
                 return;
             }
 
-            _dispatcher.Post(() => OnScanCompleted(generation, targets));
+            _dispatcher.Post(() => OnScanCompleted(generation, foregroundHwnd, targets));
         }
         catch (OperationCanceledException)
         {
         }
         catch
         {
-            _dispatcher.Post(() =>
-            {
-                if (generation == _generation && _state == State.Scanning && IsActive)
-                {
-                    EnterGrid();
-                }
-            });
+            PostGridFallback(generation, foregroundHwnd);
         }
     }
 
-    private void OnScanCompleted(int generation, IReadOnlyList<HintTarget> targets)
+    private void PostGridFallback(int generation, IntPtr foregroundHwnd)
     {
-        if (generation != _generation || _state != State.Scanning)
+        _dispatcher.Post(() =>
         {
+            if (!_session.IsCurrent(generation, HintPhase.Scanning))
+            {
+                return;
+            }
+
+            if (!_session.CanShowScanResult(generation, NativeMethods.GetForegroundWindow().ToInt64(), foregroundHwnd.ToInt64()))
+            {
+                DebugLog.Write("Scan fallback dropped: foreground changed");
+                Cancel();
+                return;
+            }
+
+            EnterGrid(generation);
+        });
+    }
+
+    private void OnScanCompleted(int generation, IntPtr foregroundHwnd, IReadOnlyList<HintTarget> targets)
+    {
+        if (!_session.IsCurrent(generation, HintPhase.Scanning))
+        {
+            return;
+        }
+
+        if (!_session.CanShowScanResult(generation, NativeMethods.GetForegroundWindow().ToInt64(), foregroundHwnd.ToInt64()))
+        {
+            DebugLog.Write("Scan result dropped: foreground changed");
+            Cancel();
             return;
         }
 
         DebugLog.Write($"Scan complete targets={targets.Count}");
         if (targets.Count == 0)
         {
-            EnterGrid();
+            EnterGrid(generation);
             return;
         }
 
         _targets = targets;
         _labels = HintLabels.Generate(targets.Count);
         _matcher = new HintMatcher(_labels);
-        _state = State.Hints;
+        _session.SetPhase(generation, HintPhase.Hints);
         if (DebugLog.Enabled)
         {
             for (var i = 0; i < targets.Count; i++)
@@ -308,7 +317,11 @@ internal sealed class HintController : IDisposable
 
         try
         {
-            _overlays.ShowHints(_targets, _labels, _matcher.Prefix);
+            if (!_overlays.ShowHints(_targets, _labels, _matcher.Prefix))
+            {
+                DebugLog.Write("ShowHints returned false");
+                Cancel();
+            }
         }
         catch (Exception ex)
         {
@@ -321,9 +334,9 @@ internal sealed class HintController : IDisposable
         }
     }
 
-    private void EnterGrid()
+    private void EnterGrid(int generation)
     {
-        if (!IsActive || _activeMonitor == null)
+        if (!_session.IsActive || generation != _session.Generation || _activeMonitor == null)
         {
             Cancel();
             return;
@@ -331,7 +344,7 @@ internal sealed class HintController : IDisposable
 
         _gridCells = GridLayout.Create(_activeMonitor.Bounds);
         _gridMatcher = new HintMatcher(_gridCells.Select(cell => cell.Label).ToList());
-        _state = State.Grid;
+        _session.SetPhase(generation, HintPhase.Grid);
         if (DebugLog.Enabled)
         {
             DebugLog.Write($"EnterGrid cells={_gridCells.Count}");
@@ -339,7 +352,11 @@ internal sealed class HintController : IDisposable
 
         try
         {
-            _overlays.ShowGrid(_activeMonitor, _gridCells, _gridMatcher.Prefix);
+            if (!_overlays.ShowGrid(_activeMonitor, _gridCells, _gridMatcher.Prefix))
+            {
+                DebugLog.Write("ShowGrid returned false");
+                Cancel();
+            }
         }
         catch (Exception ex)
         {
@@ -360,37 +377,37 @@ internal sealed class HintController : IDisposable
             return;
         }
 
-        if (_state == State.Idle)
+        var phase = _session.Phase;
+        if (phase == HintPhase.Idle)
         {
             return;
         }
 
         if (DebugLog.Enabled)
         {
-            DebugLog.Write($"ProcessKey vk=0x{vk:X2} state={_state}");
+            DebugLog.Write($"ProcessKey vk=0x{vk:X2} phase={phase}");
         }
 
-        switch (_state)
+        switch (phase)
         {
-            case State.Scanning:
+            case HintPhase.Scanning:
                 if (vk == NativeMethods.VK_OEM_1)
                 {
-                    _generation++;
                     _scanCts?.Cancel();
-                    EnterGrid();
+                    EnterGrid(_session.Generation);
                 }
 
                 break;
 
-            case State.Hints:
+            case HintPhase.Hints:
                 ProcessHintsKey(vk, shift, alt);
                 break;
 
-            case State.Grid:
+            case HintPhase.Grid:
                 ProcessGridKey(vk);
                 break;
 
-            case State.Nudge:
+            case HintPhase.Nudge:
                 ProcessNudgeKey(vk, shift, alt);
                 break;
         }
@@ -420,7 +437,7 @@ internal sealed class HintController : IDisposable
 
         if (vk == NativeMethods.VK_OEM_1)
         {
-            EnterGrid();
+            EnterGrid(_session.Generation);
             return;
         }
 
@@ -457,7 +474,11 @@ internal sealed class HintController : IDisposable
         var visible = new HashSet<int>(_matcher.VisibleIndices);
         try
         {
-            _overlays.ShowHints(_targets, _labels, _matcher.Prefix, visible);
+            if (!_overlays.ShowHints(_targets, _labels, _matcher.Prefix, visible))
+            {
+                DebugLog.Write("ShowHints returned false");
+                Cancel();
+            }
         }
         catch (Exception ex)
         {
@@ -523,7 +544,11 @@ internal sealed class HintController : IDisposable
         var visible = new HashSet<int>(_gridMatcher.VisibleIndices);
         try
         {
-            _overlays.ShowGrid(_activeMonitor, _gridCells, _gridMatcher.Prefix, visible);
+            if (!_overlays.ShowGrid(_activeMonitor, _gridCells, _gridMatcher.Prefix, visible))
+            {
+                DebugLog.Write("ShowGrid returned false");
+                Cancel();
+            }
         }
         catch (Exception ex)
         {
@@ -549,7 +574,7 @@ internal sealed class HintController : IDisposable
         _nudgeY = cell.Bounds.Y + cell.Bounds.Height / 2;
         NativeMethods.SetCursorPos(_nudgeX, _nudgeY);
         _overlays.HideAll();
-        _state = State.Nudge;
+        _session.SetPhase(_session.Generation, HintPhase.Nudge);
     }
 
     private void ProcessNudgeKey(int vk, bool shift, bool alt)
@@ -562,11 +587,16 @@ internal sealed class HintController : IDisposable
 
         if (vk == NativeMethods.VK_BACK)
         {
+            var generation = _session.Generation;
             _gridMatcher = new HintMatcher(_gridCells.Select(cell => cell.Label).ToList());
-            _state = State.Grid;
+            _session.SetPhase(generation, HintPhase.Grid);
             try
             {
-                _overlays.ShowGrid(_activeMonitor, _gridCells, _gridMatcher.Prefix);
+                if (!_overlays.ShowGrid(_activeMonitor, _gridCells, _gridMatcher.Prefix))
+                {
+                    DebugLog.Write("ShowGrid returned false");
+                    Cancel();
+                }
             }
             catch (Exception ex)
             {
@@ -649,20 +679,22 @@ internal sealed class HintController : IDisposable
 
     private void SetInactive()
     {
-        if (_state != State.Idle)
+        Interlocked.Exchange(ref _startPending, 0);
+        var previous = _session.Phase;
+        _session.Cancel();
+        if (previous != HintPhase.Idle)
         {
-            DebugLog.Write($"SetInactive from={_state}");
+            DebugLog.Write($"SetInactive from={previous}");
         }
 
-        _generation++;
-        _scanCts?.Cancel();
+        var scanCts = _scanCts;
         _scanCts = null;
-        _state = State.Idle;
-        Volatile.Write(ref _activeFlag, 0);
+        scanCts?.Cancel();
         NativeMethods.KillTimer(_timerWindow, new UIntPtr(ForegroundTimerId));
         _mouseHook.Uninstall();
         _overlays.HideAll();
         _activeMonitor = null;
+        _foregroundHwnd = IntPtr.Zero;
         _targets = Array.Empty<HintTarget>();
         _labels = Array.Empty<string>();
         _matcher = null;

@@ -25,7 +25,7 @@ internal sealed class OverlayManager : IDisposable
         return ResolveMonitor(handle);
     }
 
-    public void ShowHints(
+    public bool ShowHints(
         IReadOnlyList<HintTarget> targets,
         IReadOnlyList<string> labels,
         string prefix,
@@ -34,7 +34,7 @@ internal sealed class OverlayManager : IDisposable
         EnsureHintLayout(targets, labels);
         if (_cachedMonitors == null || _cachedBadges == null)
         {
-            return;
+            return false;
         }
 
         var visibleBadges = new Dictionary<IntPtr, List<OverlayBadge>>();
@@ -62,6 +62,7 @@ internal sealed class OverlayManager : IDisposable
         }
 
         var shown = new HashSet<IntPtr>();
+        var ok = true;
         foreach (var (handle, badges) in visibleBadges)
         {
             if (badges.Count == 0 || !unionBounds.TryGetValue(handle, out var bounds))
@@ -71,14 +72,21 @@ internal sealed class OverlayManager : IDisposable
 
             var monitor = _cachedMonitors[handle];
             var overlay = GetOrCreateOverlay(handle);
-            overlay.Render(bounds, badges, cells: null, dim: false, monitor.DpiScaleX, monitor.DpiScaleY);
+            if (!overlay.IsValid
+                || !overlay.TryRender(bounds, badges, cells: null, dim: false, monitor.DpiScaleX, monitor.DpiScaleY))
+            {
+                ok = false;
+                continue;
+            }
+
             shown.Add(handle);
         }
 
         RemoveUnshown(shown);
+        return ok;
     }
 
-    public void ShowGrid(
+    public bool ShowGrid(
         MonitorInfo monitor,
         IReadOnlyList<GridCell> cells,
         string prefix,
@@ -103,8 +111,16 @@ internal sealed class OverlayManager : IDisposable
         }
 
         var overlay = GetOrCreateOverlay(monitor.Handle);
-        overlay.Render(monitor.Bounds, badges, cells, dim: true, monitor.DpiScaleX, monitor.DpiScaleY);
-        RemoveUnshown(new HashSet<IntPtr> { monitor.Handle });
+        var ok = overlay.IsValid
+            && overlay.TryRender(monitor.Bounds, badges, cells, dim: true, monitor.DpiScaleX, monitor.DpiScaleY);
+        var shown = new HashSet<IntPtr>();
+        if (ok)
+        {
+            shown.Add(monitor.Handle);
+        }
+
+        RemoveUnshown(shown);
+        return ok;
     }
 
     public void HideAll()
