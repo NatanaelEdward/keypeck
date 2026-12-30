@@ -22,9 +22,13 @@ internal sealed class HintController : IDisposable
     private int _startPending;
     private volatile bool _paused;
     private IntPtr _foregroundHwnd;
+    private IntPtr _hintOriginHwnd;
+    private long _hintOriginVersion;
+    private long _sessionContextVersion;
     private Keymap _sessionKeymap = Keymap.UsDefault;
     private MonitorInfo? _activeMonitor;
     private CancellationTokenSource? _scanCts;
+    private CancellationTokenSource _actionCts = new();
     private IReadOnlyList<HintTarget> _targets = Array.Empty<HintTarget>();
     private IReadOnlyList<string> _labels = Array.Empty<string>();
     private HintMatcher? _matcher;
@@ -73,11 +77,15 @@ internal sealed class HintController : IDisposable
 
     public Action? ForegroundChanged { get; set; }
 
+    public Func<long>? GetContextVersion { get; set; }
+
+    public Func<bool, ContextDecision>? GetContextDecision { get; set; }
+
     public event Action<string>? StatusNotice;
 
     private AppSettings _settings => _getSettings();
 
-    public void RequestHintMode()
+    public void RequestHintMode(IntPtr originHwnd, long contextVersion)
     {
         if (_paused || _session.IsActive)
         {
@@ -89,7 +97,19 @@ internal sealed class HintController : IDisposable
             return;
         }
 
-        _dispatcher.Post(StartHintMode);
+        _hintOriginHwnd = originHwnd;
+        _hintOriginVersion = contextVersion;
+        try
+        {
+            _dispatcher.Post(StartHintMode);
+        }
+        catch
+        {
+            Interlocked.Exchange(ref _startPending, 0);
+            _hintOriginHwnd = IntPtr.Zero;
+            _hintOriginVersion = 0;
+            throw;
+        }
     }
 
     public void RequestCancel()
@@ -97,35 +117,38 @@ internal sealed class HintController : IDisposable
         _dispatcher.Post(Cancel);
     }
 
-    public void RequestScroll(bool down, bool center = false)
+    public void RequestScroll(bool down, bool center, IntPtr origin)
     {
         _dispatcher.Post(() =>
         {
-            if (!_session.IsActive && !_paused)
+            if (!_session.IsActive
+                && !_paused
+                && origin != IntPtr.Zero
+                && NativeMethods.GetForegroundWindow() == origin)
             {
-                _executor.Scroll(down, center);
+                _executor.Scroll(down, center, origin);
             }
         });
     }
 
-    public void RequestNavigate(bool back)
+    public void RequestNavigate(bool back, IntPtr originHwnd, long contextVersion)
     {
         _dispatcher.Post(() =>
         {
-            if (!_session.IsActive && !_paused)
+            if (!_session.IsActive && IsActionOriginValid(originHwnd, contextVersion))
             {
                 _executor.Navigate(back);
             }
         });
     }
 
-    public void RequestFocusInput()
+    public void RequestFocusInput(IntPtr originHwnd, long contextVersion)
     {
         _dispatcher.Post(() =>
         {
-            if (!_session.IsActive && !_paused)
+            if (!_session.IsActive && IsActionOriginValid(originHwnd, contextVersion))
             {
-                _ = _executor.FocusFirstInputAsync();
+                _ = _executor.FocusFirstInputAsync(originHwnd, _actionCts.Token);
             }
         });
     }
@@ -175,7 +198,25 @@ internal sealed class HintController : IDisposable
     public void Dispose()
     {
         SetInactive();
+        InvalidatePendingActions();
+        _actionCts.Dispose();
         _mouseHook.CancelRequested = null;
+    }
+
+    private void InvalidatePendingActions()
+    {
+        _executor.InvalidatePendingActions();
+        var previous = _actionCts;
+        _actionCts = new CancellationTokenSource();
+        try
+        {
+            previous.Cancel();
+        }
+        catch
+        {
+        }
+
+        previous.Dispose();
     }
 
     private void StartHintMode()
@@ -185,6 +226,10 @@ internal sealed class HintController : IDisposable
             return;
         }
 
+        var originHwnd = _hintOriginHwnd;
+        var contextVersion = _hintOriginVersion;
+        _hintOriginHwnd = IntPtr.Zero;
+        _hintOriginVersion = 0;
         try
         {
             if (_paused || _session.IsActive)
@@ -193,7 +238,14 @@ internal sealed class HintController : IDisposable
                 return;
             }
 
-            var foregroundHwnd = NativeMethods.GetForegroundWindow();
+            if (!IsHintOriginValid(originHwnd, contextVersion))
+            {
+                DebugLog.Write("StartHintMode ignored: origin changed or context invalid");
+                return;
+            }
+
+            InvalidatePendingActions();
+            var foregroundHwnd = originHwnd;
             if (foregroundHwnd == IntPtr.Zero)
             {
                 DebugLog.Write("StartHintMode ignored: no foreground window");
@@ -213,6 +265,7 @@ internal sealed class HintController : IDisposable
             _fallbackNoticeRaised = false;
             var activeMonitor = _overlays.GetMonitorForWindow(foregroundHwnd);
             _foregroundHwnd = foregroundHwnd;
+            _sessionContextVersion = contextVersion;
             _activeMonitor = activeMonitor;
             DebugLog.Write($"StartHintMode foreground=0x{foregroundHwnd.ToInt64():X} monitor={activeMonitor.Bounds}");
             _scanCts?.Cancel();
@@ -225,7 +278,7 @@ internal sealed class HintController : IDisposable
         }
         catch (Exception ex)
         {
-            DebugLog.Write("StartHintMode failed: " + ex);
+            DebugLog.WriteFailure("StartHintMode", ex);
             SetInactive();
         }
     }
@@ -309,9 +362,10 @@ internal sealed class HintController : IDisposable
                 return;
             }
 
-            if (!_session.CanShowScanResult(generation, NativeMethods.GetForegroundWindow().ToInt64(), foregroundHwnd.ToInt64()))
+            if (!_session.CanShowScanResult(generation, NativeMethods.GetForegroundWindow().ToInt64(), foregroundHwnd.ToInt64())
+                || !IsHintOriginValid(foregroundHwnd, _sessionContextVersion))
             {
-                DebugLog.Write("Scan fallback dropped: foreground changed");
+                DebugLog.Write("Scan fallback dropped: foreground or context changed");
                 Cancel();
                 return;
             }
@@ -346,9 +400,10 @@ internal sealed class HintController : IDisposable
             return;
         }
 
-        if (!_session.CanShowScanResult(generation, NativeMethods.GetForegroundWindow().ToInt64(), foregroundHwnd.ToInt64()))
+        if (!_session.CanShowScanResult(generation, NativeMethods.GetForegroundWindow().ToInt64(), foregroundHwnd.ToInt64())
+            || !IsHintOriginValid(foregroundHwnd, _sessionContextVersion))
         {
-            DebugLog.Write("Scan result dropped: foreground changed");
+            DebugLog.Write("Scan result dropped: foreground or context changed");
             Cancel();
             return;
         }
@@ -717,8 +772,10 @@ internal sealed class HintController : IDisposable
         {
             var x = _nudgeX;
             var y = _nudgeY;
+            var token = _actionCts.Token;
             SetInactive();
-            _ = _executor.ClickAtAsync(x, y, rightClick: true);
+            var root = NativeMethods.ResolveClickRoot(x, y);
+            _ = _executor.ClickAtAsync(x, y, rightClick: true, root, token);
             return;
         }
 
@@ -726,8 +783,10 @@ internal sealed class HintController : IDisposable
         {
             var x = _nudgeX;
             var y = _nudgeY;
+            var token = _actionCts.Token;
             SetInactive();
-            _ = _executor.ClickAtAsync(x, y, rightClick: false);
+            var root = NativeMethods.ResolveClickRoot(x, y);
+            _ = _executor.ClickAtAsync(x, y, rightClick: false, root, token);
             return;
         }
 
@@ -820,30 +879,95 @@ internal sealed class HintController : IDisposable
 
         var target = _targets[index];
         var isForeground = target.IsForeground;
+        var expectedForeground = _foregroundHwnd != IntPtr.Zero
+            ? _foregroundHwnd
+            : NativeMethods.GetForegroundWindow();
+        var token = _actionCts.Token;
         SetInactive();
-        _ = ExecuteAfterDelayAsync(target, isForeground, rightClick, singleClick);
+        _ = ExecuteAfterDelayAsync(target, isForeground, expectedForeground, rightClick, singleClick, token);
     }
 
-    private async Task ExecuteAfterDelayAsync(HintTarget target, bool isForeground, bool rightClick, bool singleClick)
+    private async Task ExecuteAfterDelayAsync(
+        HintTarget target,
+        bool isForeground,
+        IntPtr expectedForeground,
+        bool rightClick,
+        bool singleClick,
+        CancellationToken cancellationToken)
     {
         try
         {
-            await Task.Delay(ActionDelayMilliseconds).ConfigureAwait(false);
-            await _executor.ExecuteAsync(target, isForeground, rightClick, singleClick).ConfigureAwait(false);
+            await Task.Delay(ActionDelayMilliseconds, cancellationToken).ConfigureAwait(false);
+            await _executor.ExecuteAsync(
+                target,
+                isForeground,
+                expectedForeground,
+                rightClick,
+                singleClick,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch
         {
         }
     }
 
+    private bool IsHintOriginValid(IntPtr originHwnd, long contextVersion)
+    {
+        if (_paused || originHwnd == IntPtr.Zero || NativeMethods.GetForegroundWindow() != originHwnd)
+        {
+            return false;
+        }
+
+        if (GetContextVersion?.Invoke() is { } version && version != contextVersion)
+        {
+            return false;
+        }
+
+        if (GetContextDecision?.Invoke(_paused) is { } decision
+            && (decision.Action == ContextAction.AutoPaused || !decision.AllowExplicitTrigger))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private bool IsActionOriginValid(IntPtr originHwnd, long contextVersion)
+    {
+        if (_paused || originHwnd == IntPtr.Zero || NativeMethods.GetForegroundWindow() != originHwnd)
+        {
+            return false;
+        }
+
+        if (GetContextVersion?.Invoke() is { } version && version != contextVersion)
+        {
+            return false;
+        }
+
+        if (GetContextDecision?.Invoke(_paused) is { } decision
+            && decision.Action != ContextAction.AllowAll)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
     private void Cancel()
     {
         SetInactive();
+        InvalidatePendingActions();
     }
 
     private void SetInactive()
     {
         Interlocked.Exchange(ref _startPending, 0);
+        _hintOriginHwnd = IntPtr.Zero;
+        _hintOriginVersion = 0;
+        _sessionContextVersion = 0;
         var previous = _session.Phase;
         _session.Cancel();
         if (previous != HintPhase.Idle)

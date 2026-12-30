@@ -39,7 +39,7 @@ internal sealed class UiDispatcher
             }
             catch (Exception ex)
             {
-                DebugLog.Write("Dispatch exception: " + ex);
+                DebugLog.WriteFailure("Dispatch", ex);
             }
         }
     }

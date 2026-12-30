@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using KeyPeck;
 
 namespace KeyPeck.Native;
 
@@ -603,10 +604,29 @@ internal static partial class NativeMethods
         }
     }
 
+    public static IntPtr RootWindowFromPoint(int x, int y)
+    {
+        var hit = WindowFromPoint(new POINT { X = x, Y = y });
+        return hit == IntPtr.Zero ? IntPtr.Zero : GetAncestor(hit, GA_ROOT);
+    }
+
+    public static IntPtr ResolveClickRoot(int x, int y)
+    {
+        var root = RootWindowFromPoint(x, y);
+        if (root == IntPtr.Zero)
+        {
+            return IntPtr.Zero;
+        }
+
+        GetWindowThreadProcessId(root, out var pid);
+        return pid == Environment.ProcessId ? IntPtr.Zero : root;
+    }
+
     public static void LeftClick(int x, int y)
     {
         if (!SetCursorPos(x, y))
         {
+            LogCursorFailure("ClickLeft");
             return;
         }
 
@@ -621,13 +641,14 @@ internal static partial class NativeMethods
         inputs[0].U.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
         inputs[1].type = INPUT_MOUSE;
         inputs[1].U.mi.dwFlags = MOUSEEVENTF_LEFTUP;
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+        SendInputChecked("ClickLeft", inputs);
     }
 
     public static void DoubleClick(int x, int y)
     {
         if (!SetCursorPos(x, y))
         {
+            LogCursorFailure("DoubleClick");
             return;
         }
 
@@ -646,6 +667,7 @@ internal static partial class NativeMethods
     {
         if (!SetCursorPos(x, y))
         {
+            LogCursorFailure("ClickRight");
             return;
         }
 
@@ -660,7 +682,7 @@ internal static partial class NativeMethods
         inputs[0].U.mi.dwFlags = MOUSEEVENTF_RIGHTDOWN;
         inputs[1].type = INPUT_MOUSE;
         inputs[1].U.mi.dwFlags = MOUSEEVENTF_RIGHTUP;
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+        SendInputChecked("ClickRight", inputs);
     }
 
     public static void MouseWheel(int delta)
@@ -669,20 +691,39 @@ internal static partial class NativeMethods
         inputs[0].type = INPUT_MOUSE;
         inputs[0].U.mi.dwFlags = MOUSEEVENTF_WHEEL;
         inputs[0].U.mi.mouseData = unchecked((uint)delta);
-        SendInput(1, inputs, Marshal.SizeOf<INPUT>());
+        SendInputChecked("Wheel", inputs);
     }
 
-    public static void ReplayKey(ushort vk)
+    public static bool ReplayKeys(ushort firstVk, ushort secondVk, bool hasSecond)
     {
-        var inputs = new INPUT[2];
+        var count = hasSecond ? 4 : 2;
+        var inputs = new INPUT[count];
         inputs[0].type = 1;
-        inputs[0].U.ki.wVk = vk;
+        inputs[0].U.ki.wVk = firstVk;
         inputs[0].U.ki.dwExtraInfo = SyntheticExtraInfo;
         inputs[1].type = 1;
-        inputs[1].U.ki.wVk = vk;
+        inputs[1].U.ki.wVk = firstVk;
         inputs[1].U.ki.dwFlags = KEYEVENTF_KEYUP;
         inputs[1].U.ki.dwExtraInfo = SyntheticExtraInfo;
-        SendInput(2, inputs, Marshal.SizeOf<INPUT>());
+        if (hasSecond)
+        {
+            inputs[2].type = 1;
+            inputs[2].U.ki.wVk = secondVk;
+            inputs[2].U.ki.dwExtraInfo = SyntheticExtraInfo;
+            inputs[3].type = 1;
+            inputs[3].U.ki.wVk = secondVk;
+            inputs[3].U.ki.dwFlags = KEYEVENTF_KEYUP;
+            inputs[3].U.ki.dwExtraInfo = SyntheticExtraInfo;
+        }
+
+        var expected = (uint)count;
+        var sent = SendInput(expected, inputs, Marshal.SizeOf<INPUT>());
+        if (sent != expected && DebugLog.Enabled)
+        {
+            DebugLog.WriteFailure("ReplayKeys", count, (int)sent, Marshal.GetLastWin32Error());
+        }
+
+        return sent == expected;
     }
 
     public static void SendKeyCombo(ushort modifierVk, ushort keyVk)
@@ -702,6 +743,24 @@ internal static partial class NativeMethods
         inputs[3].U.ki.wVk = modifierVk;
         inputs[3].U.ki.dwFlags = KEYEVENTF_KEYUP;
         inputs[3].U.ki.dwExtraInfo = SyntheticExtraInfo;
-        SendInput(4, inputs, Marshal.SizeOf<INPUT>());
+        SendInputChecked("Navigate", inputs);
+    }
+
+    private static void SendInputChecked(string operation, INPUT[] inputs)
+    {
+        var expected = inputs.Length;
+        var sent = SendInput((uint)expected, inputs, Marshal.SizeOf<INPUT>());
+        if (sent != expected && DebugLog.Enabled)
+        {
+            DebugLog.WriteFailure(operation, expected, (int)sent, Marshal.GetLastWin32Error());
+        }
+    }
+
+    private static void LogCursorFailure(string operation)
+    {
+        if (DebugLog.Enabled)
+        {
+            DebugLog.Write($"{operation} cursor failed error={Marshal.GetLastWin32Error()}");
+        }
     }
 }

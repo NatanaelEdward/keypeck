@@ -75,6 +75,8 @@ internal static class SettingsWindow
     private static bool _scrollBarShown;
     private static bool _updatingLayout;
     private static bool _applyingDraft;
+    private static bool _layoutStacked;
+    private static int _layoutContentHeightLogical = SettingsLayout.TwoColumnContentHeightLogical;
     private static uint _focusedId = IdSafe;
 
     private static IntPtr _safeRadio;
@@ -140,6 +142,7 @@ internal static class SettingsWindow
         public string BadgeScaleText = "1.0";
         public bool StartWithWindows;
         public List<KeyValuePair<string, AppMode>> Entries = new();
+        public int AppListSelection = -1;
         public string ProcessText = string.Empty;
         public int ModeIndex;
         public string ValidationText = string.Empty;
@@ -161,6 +164,8 @@ internal static class SettingsWindow
         _focusedId = _draft.Profile == UserProfile.Full ? IdFull : IdSafe;
         _scrollOffset = 0;
         _scrollBarShown = false;
+        _layoutStacked = false;
+        _layoutContentHeightLogical = SettingsLayout.TwoColumnContentHeightLogical;
         _updatingLayout = false;
         _dpi = (int)NativeMethods.GetDpiForSystem();
         if (_dpi <= 0)
@@ -465,7 +470,7 @@ internal static class SettingsWindow
         const uint childReadOnly = NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.WS_BORDER
             | NativeMethods.WS_VSCROLL | NativeMethods.ES_MULTILINE | NativeMethods.ES_READONLY | NativeMethods.ES_AUTOVSCROLL;
 
-        AddControl("STATIC", "Profile", childStatic, 16, 8, 286, 15, 0);
+        AddControl("STATIC", "Profile", childStatic, 16, 8, SettingsLayout.LeftColumnWidth, 15, 0);
         _safeRadio = AddControl("BUTTON", "Safe", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.WS_GROUP | NativeMethods.BS_AUTORADIOBUTTON | NativeMethods.BS_NOTIFY, 16, 24, 286, 17, IdSafe);
         _fullRadio = AddControl("BUTTON", "Full", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.BS_AUTORADIOBUTTON | NativeMethods.BS_NOTIFY, 16, 42, 286, 17, IdFull);
         AddControl("STATIC", "Safe passes global keys through to apps. Full runs the actions you enable below. Hints work in both profiles.", childStatic, 16, 61, 286, 30, 0);
@@ -508,15 +513,18 @@ internal static class SettingsWindow
         AddControl("STATIC", "Badge scale:", childStatic, 16, 445, 98, 20, 0);
         _badgeEdit = AddControl("EDIT", string.Empty, childEdit, 118, 443, 56, 22, IdBadgeScale, accessibleName: "Badge scale");
 
-        AddControl("STATIC", "Per-app modes", childStatic, 322, 8, 260, 15, 0);
-        AddControl("STATIC", "Pick a running app or type a process name. Full runs enabled actions for that app, HintsOnly allows triggers, Skip blocks KeyPeck there.", childStatic, 322, 25, 260, 42, 0);
-        AddControl("STATIC", "Process", childStatic, 322, 70, 150, 15, 0);
-        AddControl("STATIC", "Mode", childStatic, 480, 70, 102, 15, 0);
+        var rightX = SettingsLayout.RightColumnX;
+        var rightWidth = SettingsLayout.RightColumnWidth;
+        var modeX = rightX + 158;
+        AddControl("STATIC", "Per-app modes", childStatic, rightX, 8, rightWidth, 15, 0);
+        AddControl("STATIC", "Pick a running app or type a process name. Full runs enabled actions, HintsOnly allows triggers, Skip blocks unguarded triggers and scans; guarded Shift+F still types.", childStatic, rightX, 25, rightWidth, 42, 0);
+        AddControl("STATIC", "Process", childStatic, rightX, 70, 150, 15, 0);
+        AddControl("STATIC", "Mode", childStatic, modeX, 70, 102, 15, 0);
         _processCombo = AddControl(
             "COMBOBOX",
             string.Empty,
             NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.CBS_DROPDOWN | NativeMethods.CBS_AUTOHSCROLL,
-            322,
+            rightX,
             86,
             150,
             22,
@@ -527,28 +535,28 @@ internal static class SettingsWindow
             "COMBOBOX",
             string.Empty,
             NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.CBS_DROPDOWNLIST,
-            480,
+            modeX,
             86,
             102,
             22,
             IdModeCombo,
             createHeight: 120,
             accessibleName: "App mode");
-        AddControl("BUTTON", "Add / Update", childButton, 322, 112, 104, 24, IdAddUpdate);
+        AddControl("BUTTON", "Add / Update", childButton, rightX, 112, 104, 24, IdAddUpdate);
         _appList = AddControl(
             "LISTBOX",
             string.Empty,
             NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_BORDER | NativeMethods.WS_VSCROLL
                 | NativeMethods.WS_TABSTOP | NativeMethods.LBS_NOTIFY | NativeMethods.LBS_NOINTEGRALHEIGHT,
-            322,
+            rightX,
             139,
-            260,
+            rightWidth,
             140,
             IdAppList,
             accessibleName: "Per-app modes");
-        AddControl("BUTTON", "Remove selected", childButton, 322, 283, 124, 24, IdRemoveSelected);
-        AddControl("STATIC", "KeyPeck " + AppVersion.Display, childStatic, 322, 313, 260, 16, 0);
-        AddControl("BUTTON", "Releases...", childButton, 322, 331, 100, 24, IdReleases);
+        AddControl("BUTTON", "Remove selected", childButton, rightX, 283, 124, 24, IdRemoveSelected);
+        AddControl("STATIC", "KeyPeck " + AppVersion.Display, childStatic, rightX, 313, rightWidth, 16, 0);
+        AddControl("BUTTON", "Releases...", childButton, rightX, 331, 100, 24, IdReleases);
 
         AddControl("STATIC", string.Empty, childStatic, 16, 4, 566, 18, IdValidation, footer: true);
         _validation = FindControl(IdValidation);
@@ -735,6 +743,13 @@ internal static class SettingsWindow
 
             RebuildProcessCombo(_draft.ProcessText);
             RefreshListBox();
+            if (_appList != IntPtr.Zero
+                && _draft.AppListSelection >= 0
+                && _draft.AppListSelection < _draft.Entries.Count)
+            {
+                NativeMethods.SendMessageW(_appList, NativeMethods.LB_SETCURSEL, new IntPtr(_draft.AppListSelection), IntPtr.Zero);
+            }
+
             NativeMethods.SetWindowTextW(_validation, _draft.ValidationText);
         }
         finally
@@ -765,6 +780,10 @@ internal static class SettingsWindow
         _draft.StartWithWindows = GetCheck(_startWithWindowsCheck);
         _draft.BadgeScaleText = ReadText(_badgeEdit);
         _draft.ProcessText = ReadText(_processCombo);
+        var listSelection = _appList != IntPtr.Zero
+            ? NativeMethods.SendMessageW(_appList, NativeMethods.LB_GETCURSEL, IntPtr.Zero, IntPtr.Zero).ToInt64()
+            : -1;
+        _draft.AppListSelection = listSelection is >= 0 and < int.MaxValue ? (int)listSelection : -1;
         var modeSelection = _modeCombo != IntPtr.Zero
             ? NativeMethods.SendMessageW(_modeCombo, NativeMethods.CB_GETCURSEL, IntPtr.Zero, IntPtr.Zero).ToInt64()
             : 0;
@@ -1113,7 +1132,7 @@ internal static class SettingsWindow
         }
 
         var visible = client.Bottom - S(FooterHeightLogical);
-        return Math.Max(0, S(ContentHeightLogical) - Math.Max(1, visible));
+        return Math.Max(0, S(_layoutContentHeightLogical) - Math.Max(1, visible));
     }
 
     private static void UpdateLayout()
@@ -1128,18 +1147,25 @@ internal static class SettingsWindow
         {
             NativeMethods.GetClientRect(_hwnd, out var client);
             var visible = Math.Max(1, client.Bottom - S(FooterHeightLogical));
-            var maxOffset = Math.Max(0, S(ContentHeightLogical) - visible);
-            if (_scrollOffset > maxOffset)
+            var scrollbarWidth = Math.Max(0, NativeMethods.GetSystemMetrics(2));
+            var stacked = false;
+            var needScroll = false;
+            for (var i = 0; i < 4; i++)
             {
-                _scrollOffset = maxOffset;
+                var usableWidth = Math.Max(1, client.Right - (needScroll ? scrollbarWidth : 0));
+                var nextStacked = !SettingsLayout.UseTwoColumns(usableWidth, _scale);
+                var nextNeedScroll = S(SettingsLayout.ContentHeightLogical(nextStacked)) > visible;
+                if (nextStacked == stacked && nextNeedScroll == needScroll)
+                {
+                    break;
+                }
+
+                stacked = nextStacked;
+                needScroll = nextNeedScroll;
             }
 
-            if (_scrollOffset < 0)
-            {
-                _scrollOffset = 0;
-            }
-
-            var needScroll = maxOffset > 0;
+            _layoutStacked = stacked;
+            _layoutContentHeightLogical = SettingsLayout.ContentHeightLogical(stacked);
             if (needScroll != _scrollBarShown)
             {
                 SetScrollBarVisible(needScroll);
@@ -1151,18 +1177,21 @@ internal static class SettingsWindow
                 NativeMethods.ShowScrollBar(_hwnd, NativeMethods.SB_VERT, needScroll);
             }
 
+            var maxOffset = Math.Max(0, S(_layoutContentHeightLogical) - Math.Max(1, client.Bottom - S(FooterHeightLogical)));
+            _scrollOffset = Math.Clamp(_scrollOffset, 0, maxOffset);
             var page = Math.Max(1, client.Bottom - S(FooterHeightLogical));
             var info = new NativeMethods.SCROLLINFO
             {
                 cbSize = (uint)Marshal.SizeOf<NativeMethods.SCROLLINFO>(),
                 fMask = NativeMethods.SIF_RANGE | NativeMethods.SIF_PAGE | NativeMethods.SIF_POS,
                 nMin = 0,
-                nMax = Math.Max(0, S(ContentHeightLogical) - 1),
+                nMax = Math.Max(0, S(_layoutContentHeightLogical) - 1),
                 nPage = (uint)page,
                 nPos = _scrollOffset,
             };
             NativeMethods.SetScrollInfo(_hwnd, NativeMethods.SB_VERT, ref info, true);
             PositionControls();
+            EnsureVisible(GetFocusTarget());
         }
         finally
         {
@@ -1211,6 +1240,10 @@ internal static class SettingsWindow
                 NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
         }
 
+        var cancelWidth = S(76);
+        var cancelX = Math.Max(S(SettingsLayout.LeftMargin), client.Right - S(SettingsLayout.RightMargin) - cancelWidth);
+        var saveWidth = S(76);
+        var saveX = Math.Max(S(SettingsLayout.LeftMargin) + S(112) + S(8), cancelX - S(8) - saveWidth);
         foreach (var entry in Controls)
         {
             if (entry.Handle == IntPtr.Zero)
@@ -1218,12 +1251,52 @@ internal static class SettingsWindow
                 continue;
             }
 
-            var y = entry.Footer ? footerTop + S(entry.Y) : S(entry.Y) - _scrollOffset;
+            if (entry.Footer)
+            {
+                var (x, y, width, height) = entry.Id switch
+                {
+                    IdValidation => (
+                        S(SettingsLayout.LeftMargin),
+                        footerTop + S(entry.Y),
+                        Math.Max(1, client.Right - S(SettingsLayout.LeftMargin + SettingsLayout.RightMargin)),
+                        S(entry.Height)),
+                    IdResetDefaults => (
+                        S(SettingsLayout.LeftMargin),
+                        footerTop + S(entry.Y),
+                        S(entry.Width),
+                        S(entry.Height)),
+                    IdSave => (
+                        saveX,
+                        footerTop + S(entry.Y),
+                        saveWidth,
+                        S(entry.Height)),
+                    IdCancel => (
+                        cancelX,
+                        footerTop + S(entry.Y),
+                        cancelWidth,
+                        S(entry.Height)),
+                    _ => (S(entry.X), footerTop + S(entry.Y), S(entry.Width), S(entry.Height)),
+                };
+                NativeMethods.SetWindowPos(
+                    entry.Handle,
+                    IntPtr.Zero,
+                    x,
+                    y,
+                    width,
+                    height,
+                    NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+                continue;
+            }
+
+            var rightColumn = entry.X >= SettingsLayout.RightColumnX;
+            var mappedX = SettingsLayout.MapX(entry.X, _layoutStacked);
+            var mappedY = SettingsLayout.MapY(entry.Y, _layoutStacked, rightColumn);
+            var controlY = S(mappedY) - _scrollOffset;
             NativeMethods.SetWindowPos(
                 entry.Handle,
                 IntPtr.Zero,
-                S(entry.X),
-                y,
+                S(mappedX),
+                controlY,
                 0,
                 0,
                 NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
@@ -1326,7 +1399,9 @@ internal static class SettingsWindow
                 return;
             }
 
-            var top = S(entry.Y) - _scrollOffset;
+            var rightColumn = entry.X >= SettingsLayout.RightColumnX;
+            var mappedY = SettingsLayout.MapY(entry.Y, _layoutStacked, rightColumn);
+            var top = S(mappedY) - _scrollOffset;
             var bottom = top + S(entry.Height);
             var visibleBottom = client.Bottom - S(FooterHeightLogical);
             if (top < 0)
@@ -1375,7 +1450,9 @@ internal static class SettingsWindow
             NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
         CreateControls(_draft!);
         UpdateLayout();
-        NativeMethods.SetFocus(GetFocusTarget());
+        var focusTarget = GetFocusTarget();
+        NativeMethods.SetFocus(focusTarget);
+        EnsureVisible(focusTarget);
     }
 
     private static void DestroyChildControls()
@@ -1559,6 +1636,8 @@ internal static class SettingsWindow
                 _hwnd = IntPtr.Zero;
                 _scrollOffset = 0;
                 _scrollBarShown = false;
+                _layoutStacked = false;
+                _layoutContentHeightLogical = SettingsLayout.TwoColumnContentHeightLogical;
                 _focusedId = IdSafe;
                 _onSave = null;
                 _current = null;

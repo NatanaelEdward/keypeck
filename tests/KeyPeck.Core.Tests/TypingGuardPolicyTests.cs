@@ -227,6 +227,24 @@ public class TypingGuardPolicyTests
     }
 
     [Fact]
+    public void IsSnapshotCurrent_RequiresForegroundLayoutAndVersionEvenWhenRecent()
+    {
+        Assert.True(TypingGuardPolicy.IsSnapshotCurrent(true, true, true));
+        Assert.False(TypingGuardPolicy.IsSnapshotCurrent(false, true, true));
+        Assert.False(TypingGuardPolicy.IsSnapshotCurrent(true, false, true));
+        Assert.False(TypingGuardPolicy.IsSnapshotCurrent(true, true, false));
+        Assert.False(TypingGuardPolicy.IsSnapshotCurrent(false, false, false));
+    }
+
+    [Fact]
+    public void IsSnapshotFresh_VersionCurrentEventDrivenSnapshotOldAge_RemainsUsableForStrictCheck()
+    {
+        // Event-driven snapshots carry no age limit once their version is current.
+        Assert.True(TypingGuardPolicy.IsSnapshotFresh(true, true, ageMs: 60_000));
+        Assert.True(TypingGuardPolicy.IsSnapshotCurrent(true, true, true));
+    }
+
+    [Fact]
     public void FocusSnapshot_ContextDefaultsToNull()
     {
         var snapshot = new FocusSnapshot(FocusKind.Edit, null);

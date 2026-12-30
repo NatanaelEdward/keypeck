@@ -3,7 +3,7 @@ using KeyPeck.Native;
 
 namespace KeyPeck;
 
-// Sends replayed keys from a dedicated thread so the low-level hook never calls SendInput.
+// Sends replayed key batches from a dedicated thread so the low-level hook never calls SendInput.
 internal sealed class KeyReplayWorker : IDisposable
 {
     private readonly KeyReplayQueue _queue = new();
@@ -21,16 +21,20 @@ internal sealed class KeyReplayWorker : IDisposable
         _thread.Start();
     }
 
+    public Func<long>? CurrentGeneration { get; set; }
+
+    public Func<KeyReplayBatch, bool>? CanSend { get; set; }
+
     // Single producer: the hook thread. Fixed ring avoids locks and collection growth in the callback.
-    public void Enqueue(IReadOnlyList<int> keys)
+    public void Enqueue(IReadOnlyList<int> keys, IntPtr foreground, long generation)
     {
         if (keys == null || keys.Count == 0 || Volatile.Read(ref _disposed) != 0)
         {
             return;
         }
 
-        // shortcut: fixed 256-key replay ring drops on overflow, upgrade if replays ever exceed it
-        if (!_queue.TryEnqueue(keys))
+        // shortcut: fixed 256-batch replay ring drops on overflow, upgrade if replays ever exceed it
+        if (!_queue.TryEnqueue(keys, foreground.ToInt64(), generation))
         {
             return;
         }
@@ -69,11 +73,18 @@ internal sealed class KeyReplayWorker : IDisposable
     {
         while (Volatile.Read(ref _disposed) == 0)
         {
-            if (_queue.TryDequeue(out var vk))
+            var generation = CurrentGeneration?.Invoke() ?? 0;
+            if (_queue.TryDequeue(generation, out var batch))
             {
+                if (CanSend?.Invoke(batch) == false)
+                {
+                    continue;
+                }
+
                 try
                 {
-                    NativeMethods.ReplayKey((ushort)vk);
+                    // One SendInput call for the whole ordered batch; never retry a partial delivery.
+                    NativeMethods.ReplayKeys((ushort)batch.FirstKey, (ushort)batch.SecondKey, batch.HasSecond);
                 }
                 catch
                 {

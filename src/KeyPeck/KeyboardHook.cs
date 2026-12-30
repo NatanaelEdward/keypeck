@@ -20,7 +20,6 @@ internal sealed class KeyboardHook : IDisposable
     };
 
     private static readonly ShortcutContext ResyncContext = new();
-    private static readonly int[] PendingGReplay = { VirtualKeys.G };
     private static readonly ContextDecision AllowAllContextDecision =
         new(ContextAction.AllowAll, ContextReason.None, true);
 
@@ -29,7 +28,8 @@ internal sealed class KeyboardHook : IDisposable
     private readonly ManualResetEventSlim _ready = new(false);
     private readonly ShortcutStateMachine _machine = new();
     private readonly ShortcutContext _context = new();
-    private readonly KeyReplayWorker _replay = new();
+    private readonly KeyReplayWorker _replay;
+    private long _replayGeneration;
     private IntPtr _hook;
     private Thread? _thread;
     private uint _threadId;
@@ -44,6 +44,11 @@ internal sealed class KeyboardHook : IDisposable
     public KeyboardHook()
     {
         _proc = HookProc;
+        _replay = new KeyReplayWorker
+        {
+            CurrentGeneration = () => Volatile.Read(ref _replayGeneration),
+            CanSend = IsReplayBatchLive,
+        };
     }
 
     public Func<bool>? IsPaused { get; set; }
@@ -76,25 +81,25 @@ internal sealed class KeyboardHook : IDisposable
 
     public event Action? HookFailed;
 
-    public event Action? ShiftFTriggered;
+    public event Action<IntPtr>? ShiftFTriggered;
 
-    public event Action? AltSemicolonTriggered;
+    public event Action<IntPtr>? AltSemicolonTriggered;
 
-    public event Action? CustomTriggered;
+    public event Action<IntPtr>? CustomTriggered;
 
     public event Action? PauseHotkeyTriggered;
 
-    public event Action? ScrollDown;
+    public event Action<IntPtr>? ScrollDown;
 
-    public event Action? ScrollUp;
+    public event Action<IntPtr>? ScrollUp;
 
-    public event Action<bool>? ScrollCentered;
+    public event Action<bool, IntPtr>? ScrollCentered;
 
-    public event Action? GoBack;
+    public event Action<IntPtr>? GoBack;
 
-    public event Action? GoForward;
+    public event Action<IntPtr>? GoForward;
 
-    public event Action? FocusInput;
+    public event Action<IntPtr>? FocusInput;
 
     public event Action? CancelRequested;
 
@@ -343,7 +348,7 @@ internal sealed class KeyboardHook : IDisposable
                 _escapeDown = isDown;
             }
 
-            ExecuteDecision(decision);
+            ExecuteDecision(decision, _context.ForegroundId);
             SyncPendingGTimer();
             return decision.Disposition == HookDisposition.Suppress
                 ? Suppress()
@@ -378,15 +383,11 @@ internal sealed class KeyboardHook : IDisposable
 
     private static bool DefaultGuardPass() => false;
 
-    private void ExecuteDecision(ShortcutDecision decision)
+    private void ExecuteDecision(ShortcutDecision decision, long foregroundId)
     {
         if (decision.ReplayKeys is { Count: > 0 } replay)
         {
-            _replay.Enqueue(replay);
-            if (DebugLog.Enabled)
-            {
-                DebugLog.Write($"replay queued count={replay.Count}");
-            }
+            EnqueueReplay(replay, foregroundId);
         }
 
         if (decision.CancelOverlay)
@@ -394,19 +395,20 @@ internal sealed class KeyboardHook : IDisposable
             Raise(CancelRequested);
         }
 
+        var origin = new IntPtr(foregroundId);
         switch (decision.Action)
         {
             case ShortcutAction.ShowHints:
                 switch (decision.TriggerKind)
                 {
                     case TriggerKind.ShiftF:
-                        Raise(ShiftFTriggered);
+                        RaiseWithOrigin(ShiftFTriggered, origin);
                         break;
                     case TriggerKind.AltSemicolon:
-                        Raise(AltSemicolonTriggered);
+                        RaiseWithOrigin(AltSemicolonTriggered, origin);
                         break;
                     default:
-                        Raise(CustomTriggered);
+                        RaiseWithOrigin(CustomTriggered, origin);
                         break;
                 }
 
@@ -417,31 +419,31 @@ internal sealed class KeyboardHook : IDisposable
                 break;
 
             case ShortcutAction.ScrollDown:
-                Raise(ScrollDown);
+                RaiseScroll(ScrollDown, new IntPtr(foregroundId));
                 break;
 
             case ShortcutAction.ScrollUp:
-                Raise(ScrollUp);
+                RaiseScroll(ScrollUp, new IntPtr(foregroundId));
                 break;
 
             case ShortcutAction.ScrollCenteredDown:
-                RaiseScrollCentered(true);
+                RaiseScrollCentered(true, new IntPtr(foregroundId));
                 break;
 
             case ShortcutAction.ScrollCenteredUp:
-                RaiseScrollCentered(false);
+                RaiseScrollCentered(false, new IntPtr(foregroundId));
                 break;
 
             case ShortcutAction.FocusInput:
-                Raise(FocusInput);
+                RaiseWithOrigin(FocusInput, origin);
                 break;
 
             case ShortcutAction.GoBack:
-                Raise(GoBack);
+                RaiseWithOrigin(GoBack, origin);
                 break;
 
             case ShortcutAction.GoForward:
-                Raise(GoForward);
+                RaiseWithOrigin(GoForward, origin);
                 break;
 
             case ShortcutAction.OverlayKey:
@@ -477,8 +479,12 @@ internal sealed class KeyboardHook : IDisposable
             _pendingGTimerId = NativeMethods.SetTimer(IntPtr.Zero, UIntPtr.Zero, PendingGCheckMs, IntPtr.Zero);
             if (_pendingGTimerId == UIntPtr.Zero)
             {
-                _machine.ClearPendingG();
-                _replay.Enqueue(PendingGReplay);
+                var decision = _machine.ProcessPendingGTimeout(_context, long.MaxValue);
+                if (decision.ReplayKeys is { Count: > 0 } replay)
+                {
+                    EnqueueReplay(replay, _context.ForegroundId);
+                }
+
                 if (DebugLog.Enabled)
                 {
                     DebugLog.Write("pending g timer failed; replayed");
@@ -501,10 +507,11 @@ internal sealed class KeyboardHook : IDisposable
                 return;
             }
 
-            var decision = _machine.ProcessPendingGTimeout(UpdateContext(), Environment.TickCount64);
+            var context = UpdateContext();
+            var decision = _machine.ProcessPendingGTimeout(context, Environment.TickCount64);
             if (decision.ReplayKeys is { Count: > 0 } replay)
             {
-                _replay.Enqueue(replay);
+                EnqueueReplay(replay, context.ForegroundId);
                 if (DebugLog.Enabled)
                 {
                     DebugLog.Write("pending g timeout replay");
@@ -523,6 +530,7 @@ internal sealed class KeyboardHook : IDisposable
 
     private void ClearPendingGOnThread()
     {
+        Interlocked.Increment(ref _replayGeneration);
         _machine.ClearPendingG();
         KillPendingGTimer();
         if (DebugLog.Enabled)
@@ -533,9 +541,18 @@ internal sealed class KeyboardHook : IDisposable
 
     private void ResetInputStateOnThread()
     {
+        Interlocked.Increment(ref _replayGeneration);
         _machine.Reset();
         _escapeDown = false;
         KillPendingGTimer();
+        for (var vk = 1; vk < 256; vk++)
+        {
+            if ((NativeMethods.GetAsyncKeyState(vk) & 0x8000) != 0)
+            {
+                _machine.ResyncHeldKey(vk);
+            }
+        }
+
         ResyncModifiers();
         if (DebugLog.Enabled)
         {
@@ -564,6 +581,51 @@ internal sealed class KeyboardHook : IDisposable
         }
     }
 
+    private void EnqueueReplay(IReadOnlyList<int> replay, long foregroundId)
+    {
+        _replay.Enqueue(replay, new IntPtr(foregroundId), Volatile.Read(ref _replayGeneration));
+        if (DebugLog.Enabled)
+        {
+            DebugLog.Write($"replay queued count={replay.Count}");
+        }
+    }
+
+    private bool IsReplayBatchLive(KeyReplayBatch batch)
+    {
+        if (batch.Generation != Volatile.Read(ref _replayGeneration))
+        {
+            return false;
+        }
+
+        if (batch.Foreground == 0
+            || NativeMethods.GetForegroundWindow().ToInt64() != batch.Foreground)
+        {
+            return false;
+        }
+
+        if (IsPaused?.Invoke() == true)
+        {
+            return false;
+        }
+
+        return !IsAnyModifierDown();
+    }
+
+    private static bool IsAnyModifierDown() =>
+        IsKeyDown(NativeMethods.VK_LSHIFT)
+        || IsKeyDown(NativeMethods.VK_RSHIFT)
+        || IsKeyDown(NativeMethods.VK_SHIFT)
+        || IsKeyDown(NativeMethods.VK_LCONTROL)
+        || IsKeyDown(NativeMethods.VK_RCONTROL)
+        || IsKeyDown(NativeMethods.VK_CONTROL)
+        || IsKeyDown(NativeMethods.VK_LMENU)
+        || IsKeyDown(NativeMethods.VK_RMENU)
+        || IsKeyDown(NativeMethods.VK_MENU)
+        || IsKeyDown(NativeMethods.VK_LWIN)
+        || IsKeyDown(NativeMethods.VK_RWIN);
+
+    private static bool IsKeyDown(int vk) => (NativeMethods.GetAsyncKeyState(vk) & 0x8000) != 0;
+
     private void RaiseOverlayKey(ShortcutDecision decision)
     {
         try
@@ -577,11 +639,22 @@ internal sealed class KeyboardHook : IDisposable
         }
     }
 
-    private void RaiseScrollCentered(bool down)
+    private void RaiseScroll(Action<IntPtr>? action, IntPtr origin)
     {
         try
         {
-            ScrollCentered?.Invoke(down);
+            action?.Invoke(origin);
+        }
+        catch
+        {
+        }
+    }
+
+    private void RaiseScrollCentered(bool down, IntPtr origin)
+    {
+        try
+        {
+            ScrollCentered?.Invoke(down, origin);
         }
         catch
         {
@@ -598,6 +671,17 @@ internal sealed class KeyboardHook : IDisposable
         try
         {
             action?.Invoke();
+        }
+        catch
+        {
+        }
+    }
+
+    private static void RaiseWithOrigin(Action<IntPtr>? action, IntPtr origin)
+    {
+        try
+        {
+            action?.Invoke(origin);
         }
         catch
         {

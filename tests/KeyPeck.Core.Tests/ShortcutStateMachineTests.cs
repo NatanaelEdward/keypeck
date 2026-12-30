@@ -360,18 +360,147 @@ public class ShortcutStateMachineTests
     }
 
     [Fact]
-    public void PendingG_FlushReplaysEvenWhenTypingGuardPasses()
+    public void PendingG_CtrlC_PassesWithoutReplay()
+    {
+        var machine = new ShortcutStateMachine();
+        var ctx = Ctx(typingGuard: static () => false, unconditional: static () => false);
+        KeyDown(machine, VirtualKeys.G, ctx);
+        KeyUp(machine, VirtualKeys.G, ctx);
+        Assert.True(machine.HasPendingG);
+
+        Press(machine, VirtualKeys.LCtrl, ctx);
+        Assert.False(machine.HasPendingG);
+        var c = KeyDown(machine, VkC, ctx);
+
+        Assert.Null(c.ReplayKeys);
+        Assert.Equal(HookDisposition.PassThrough, c.Disposition);
+        Assert.Equal(ShortcutAction.None, c.Action);
+        Assert.False(machine.HasPendingG);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VkC, ctx).Disposition);
+
+        var timeout = machine.ProcessPendingGTimeout(ctx, long.MaxValue);
+        Assert.Equal(HookDisposition.PassThrough, timeout.Disposition);
+        Assert.Null(timeout.ReplayKeys);
+    }
+
+    [Theory]
+    [InlineData(VirtualKeys.LCtrl, VkC)]
+    [InlineData(VirtualKeys.LCtrl, 0x56)]
+    [InlineData(VirtualKeys.LWin, 0x45)]
+    [InlineData(VirtualKeys.LAlt, VkM)]
+    [InlineData(VirtualKeys.LShift, VkA)]
+    public void PendingG_ModifierThenChord_PassesWithoutReplay(int modifier, int key)
+    {
+        var machine = new ShortcutStateMachine();
+        var ctx = Ctx(typingGuard: static () => false, unconditional: static () => false);
+        KeyDown(machine, VirtualKeys.G, ctx);
+        KeyUp(machine, VirtualKeys.G, ctx);
+
+        Press(machine, modifier, ctx);
+        Assert.False(machine.HasPendingG);
+        var decision = KeyDown(machine, key, ctx);
+
+        Assert.Equal(HookDisposition.PassThrough, decision.Disposition);
+        Assert.Equal(ShortcutAction.None, decision.Action);
+        Assert.Null(decision.ReplayKeys);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, key, ctx).Disposition);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, modifier, ctx).Disposition);
+
+        var timeout = machine.ProcessPendingGTimeout(ctx, long.MaxValue);
+        Assert.Equal(HookDisposition.PassThrough, timeout.Disposition);
+        Assert.Null(timeout.ReplayKeys);
+    }
+
+    [Fact]
+    public void PendingG_AltGrChord_PassesWithoutReplayOrSynthesizedRelease()
+    {
+        var machine = new ShortcutStateMachine();
+        var ctx = Ctx(typingGuard: static () => false, unconditional: static () => false);
+        KeyDown(machine, VirtualKeys.G, ctx);
+        KeyUp(machine, VirtualKeys.G, ctx);
+
+        Press(machine, VirtualKeys.LCtrl, ctx);
+        Press(machine, VirtualKeys.RAlt, ctx);
+        Assert.Equal(ModifierKeys.AltGr, machine.Modifiers);
+        Assert.False(machine.HasPendingG);
+        var decision = KeyDown(machine, VkA, ctx);
+
+        Assert.Equal(HookDisposition.PassThrough, decision.Disposition);
+        Assert.Equal(ShortcutAction.None, decision.Action);
+        Assert.Null(decision.ReplayKeys);
+        Assert.Equal(ModifierKeys.AltGr, machine.Modifiers);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VkA, ctx).Disposition);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VirtualKeys.RAlt, ctx).Disposition);
+        Assert.Equal(ModifierKeys.Ctrl, machine.Modifiers);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VirtualKeys.LCtrl, ctx).Disposition);
+        Assert.Equal(ModifierKeys.None, machine.Modifiers);
+    }
+
+    [Fact]
+    public void PendingG_BareModifierHeldPastTimeout_SendsNothing()
+    {
+        var machine = new ShortcutStateMachine();
+        var ctx = Ctx(typingGuard: static () => false, unconditional: static () => false);
+        KeyDown(machine, VirtualKeys.G, ctx);
+        KeyUp(machine, VirtualKeys.G, ctx);
+        Press(machine, VirtualKeys.LCtrl, ctx);
+
+        var timeout = machine.ProcessPendingGTimeout(ctx, long.MaxValue);
+
+        Assert.Equal(HookDisposition.PassThrough, timeout.Disposition);
+        Assert.Equal(ShortcutAction.None, timeout.Action);
+        Assert.Null(timeout.ReplayKeys);
+        Assert.False(machine.HasPendingG);
+    }
+
+    [Fact]
+    public void PendingG_ModifierReleasedBeforeTimeout_SendsNothing()
+    {
+        var machine = new ShortcutStateMachine();
+        var ctx = Ctx(typingGuard: static () => false, unconditional: static () => false);
+        KeyDown(machine, VirtualKeys.G, ctx);
+        KeyUp(machine, VirtualKeys.G, ctx);
+        Press(machine, VirtualKeys.LShift, ctx);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VirtualKeys.LShift, ctx).Disposition);
+
+        var timeout = machine.ProcessPendingGTimeout(ctx, long.MaxValue);
+
+        Assert.Null(timeout.ReplayKeys);
+        Assert.False(machine.HasPendingG);
+    }
+
+    [Fact]
+    public void PendingG_Gg_ReplaysFirstGAndKeepsSecondPending()
+    {
+        var machine = new ShortcutStateMachine();
+        var ctx = Ctx(typingGuard: static () => false, unconditional: static () => false);
+        KeyDown(machine, VirtualKeys.G, ctx);
+        KeyUp(machine, VirtualKeys.G, ctx);
+
+        var second = KeyDown(machine, VirtualKeys.G, ctx);
+
+        Assert.Equal(HookDisposition.Suppress, second.Disposition);
+        Assert.Equal(new[] { VirtualKeys.G }, second.ReplayKeys);
+        Assert.True(machine.HasPendingG);
+        var timeout = machine.ProcessPendingGTimeout(ctx, long.MaxValue);
+        Assert.Equal(new[] { VirtualKeys.G }, timeout.ReplayKeys);
+    }
+
+    [Fact]
+    public void PendingG_FlushWhenTypingGuardPasses_DropsPrefixAndPassesKey()
     {
         var machine = new ShortcutStateMachine();
         var start = Ctx(typingGuard: static () => false);
         KeyDown(machine, VirtualKeys.G, start);
 
-        var x = KeyDown(machine, VkX, Ctx(typingGuard: static () => true));
+        var ctx = Ctx(typingGuard: static () => true, unconditional: static () => false);
+        var x = KeyDown(machine, VkX, ctx);
 
-        Assert.Equal(HookDisposition.Suppress, x.Disposition);
+        Assert.Equal(HookDisposition.PassThrough, x.Disposition);
         Assert.Equal(ShortcutAction.None, x.Action);
-        Assert.Equal(new[] { VirtualKeys.G, VkX }, x.ReplayKeys);
+        Assert.Null(x.ReplayKeys);
         Assert.False(machine.HasPendingG);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VkX, ctx).Disposition);
     }
 
     [Fact]
@@ -427,7 +556,7 @@ public class ShortcutStateMachineTests
     }
 
     [Fact]
-    public void PendingG_Gi_ReplaysWhenTypingGuardPasses()
+    public void PendingG_Gi_WhenTypingGuardPasses_PassesIWithoutReplay()
     {
         var machine = new ShortcutStateMachine();
         KeyDown(machine, VirtualKeys.G, Ctx(typingGuard: static () => false));
@@ -435,16 +564,15 @@ public class ShortcutStateMachineTests
         var ctx = Ctx(typingGuard: static () => true);
         var i = KeyDown(machine, VirtualKeys.I, ctx);
 
-        Assert.Equal(HookDisposition.Suppress, i.Disposition);
+        Assert.Equal(HookDisposition.PassThrough, i.Disposition);
         Assert.Equal(ShortcutAction.None, i.Action);
-        Assert.Equal(new[] { VirtualKeys.G, VirtualKeys.I }, i.ReplayKeys);
+        Assert.Null(i.ReplayKeys);
         Assert.False(machine.HasPendingG);
-        Assert.Equal(HookDisposition.Suppress, KeyUp(machine, VirtualKeys.I, ctx).Disposition);
-        Assert.False(machine.IsSuppressedKeyUp(VirtualKeys.I));
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VirtualKeys.I, ctx).Disposition);
     }
 
     [Fact]
-    public void PendingG_Gi_ReplaysWhenUnconditionalPassIsTrue()
+    public void PendingG_Gi_WhenUnconditionalPassIsTrue_PassesIWithoutReplay()
     {
         var machine = new ShortcutStateMachine();
         KeyDown(machine, VirtualKeys.G, Ctx(typingGuard: static () => false));
@@ -454,9 +582,9 @@ public class ShortcutStateMachineTests
             unconditional: static () => true);
         var i = KeyDown(machine, VirtualKeys.I, ctx);
 
-        Assert.Equal(HookDisposition.Suppress, i.Disposition);
+        Assert.Equal(HookDisposition.PassThrough, i.Disposition);
         Assert.Equal(ShortcutAction.None, i.Action);
-        Assert.Equal(new[] { VirtualKeys.G, VirtualKeys.I }, i.ReplayKeys);
+        Assert.Null(i.ReplayKeys);
         Assert.False(machine.HasPendingG);
     }
 
@@ -539,6 +667,28 @@ public class ShortcutStateMachineTests
         Assert.Equal(ShortcutAction.None, decision.Action);
         Assert.Null(decision.ReplayKeys);
         Assert.False(machine.HasPendingG);
+    }
+
+    [Fact]
+    public void PendingG_TimeoutDropsWhenFocusOrContextPermissionIsLost()
+    {
+        var start = Ctx(typingGuard: static () => false);
+        var focusDisabled = Ctx(focusEnabled: false, typingGuard: ThrowBool, unconditional: ThrowBool);
+        var safe = Ctx(
+            decision: new(ContextAction.PassPlainKeys, ContextReason.SafeProfile, true),
+            typingGuard: ThrowBool,
+            unconditional: ThrowBool);
+        var unconditional = Ctx(typingGuard: static () => false, unconditional: static () => true);
+
+        foreach (var context in new[] { focusDisabled, safe, unconditional })
+        {
+            var machine = new ShortcutStateMachine();
+            KeyDown(machine, VirtualKeys.G, start);
+            var decision = machine.ProcessPendingGTimeout(context, long.MaxValue);
+            Assert.Equal(HookDisposition.PassThrough, decision.Disposition);
+            Assert.Null(decision.ReplayKeys);
+            Assert.False(machine.HasPendingG);
+        }
     }
 
     [Fact]
@@ -644,7 +794,7 @@ public class ShortcutStateMachineTests
     }
 
     [Fact]
-    public void PendingG_ModifiedG_FlushesWithoutTypingGuard()
+    public void PendingG_ModifiedG_PassesWithoutReplay()
     {
         var machine = new ShortcutStateMachine();
         var start = Ctx(typingGuard: static () => false);
@@ -652,19 +802,20 @@ public class ShortcutStateMachineTests
         Assert.Equal(HookDisposition.Suppress, KeyUp(machine, VirtualKeys.G, start).Disposition);
         Assert.True(machine.HasPendingG);
         Press(machine, VirtualKeys.LCtrl, start);
+        Assert.False(machine.HasPendingG);
 
         var ctx = Ctx(typingGuard: ThrowBool, unconditional: ThrowBool);
         var decision = KeyDown(machine, VirtualKeys.G, ctx);
 
         Assert.Equal(HookDisposition.PassThrough, decision.Disposition);
         Assert.Equal(ShortcutAction.None, decision.Action);
-        Assert.Equal(new[] { VirtualKeys.G }, decision.ReplayKeys);
+        Assert.Null(decision.ReplayKeys);
         Assert.False(machine.HasPendingG);
         Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VirtualKeys.G, ctx).Disposition);
     }
 
     [Fact]
-    public void PendingG_ModifiedGWhileGStillHeld_FlushesWithoutTypingGuard()
+    public void PendingG_ModifiedGWhileGStillHeld_StaysSuppressedWithoutReplay()
     {
         var machine = new ShortcutStateMachine();
         var start = Ctx(typingGuard: static () => false);
@@ -674,10 +825,11 @@ public class ShortcutStateMachineTests
         var ctx = Ctx(typingGuard: ThrowBool, unconditional: ThrowBool);
         var decision = KeyDown(machine, VirtualKeys.G, ctx);
 
-        Assert.Equal(HookDisposition.PassThrough, decision.Disposition);
+        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
         Assert.Equal(ShortcutAction.None, decision.Action);
-        Assert.Equal(new[] { VirtualKeys.G }, decision.ReplayKeys);
+        Assert.Null(decision.ReplayKeys);
         Assert.False(machine.HasPendingG);
+        Assert.Equal(HookDisposition.Suppress, KeyUp(machine, VirtualKeys.G, ctx).Disposition);
         Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VirtualKeys.G, ctx).Disposition);
     }
 
@@ -687,6 +839,7 @@ public class ShortcutStateMachineTests
         var machine = new ShortcutStateMachine();
         var start = Ctx(typingGuard: static () => false);
         KeyDown(machine, VirtualKeys.G, start);
+        KeyUp(machine, VirtualKeys.G, start);
         Press(machine, VirtualKeys.LCtrl, start);
 
         var ctx = Ctx(foreground: Fg + 1, typingGuard: ThrowBool, unconditional: ThrowBool);
@@ -829,6 +982,172 @@ public class ShortcutStateMachineTests
         Assert.False(machine.HasPendingG);
     }
 
+    [Theory]
+    [InlineData(VirtualKeys.J, false, ShortcutAction.ScrollDown)]
+    [InlineData(VirtualKeys.K, false, ShortcutAction.ScrollUp)]
+    [InlineData(VirtualKeys.J, true, ShortcutAction.ScrollCenteredDown)]
+    [InlineData(VirtualKeys.K, true, ShortcutAction.ScrollCenteredUp)]
+    public void HeldScroll_ContextChanged_StopsUntilKeyUp(int virtualKey, bool centered, ShortcutAction action)
+    {
+        var machine = new ShortcutStateMachine();
+        var valid = Ctx(typingGuard: static () => false, unconditional: static () => false);
+        if (centered)
+        {
+            Press(machine, VirtualKeys.LAlt, valid);
+        }
+
+        var first = KeyDown(machine, virtualKey, valid);
+        Assert.Equal(HookDisposition.Suppress, first.Disposition);
+        Assert.Equal(action, first.Action);
+
+        var fullscreen = Ctx(
+            decision: new(ContextAction.AutoPaused, ContextReason.Fullscreen, false),
+            typingGuard: ThrowBool,
+            unconditional: ThrowBool);
+        var blocked = KeyDown(machine, virtualKey, fullscreen, repeat: true);
+        Assert.Equal(HookDisposition.Suppress, blocked.Disposition);
+        Assert.Equal(ShortcutAction.None, blocked.Action);
+
+        var restored = KeyDown(machine, virtualKey, valid, repeat: true);
+        Assert.Equal(HookDisposition.Suppress, restored.Disposition);
+        Assert.Equal(ShortcutAction.None, restored.Action);
+
+        Assert.True(machine.IsSuppressedKeyUp(virtualKey));
+        Assert.Equal(HookDisposition.Suppress, KeyUp(machine, virtualKey, valid).Disposition);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, virtualKey, valid).Disposition);
+
+        var fresh = KeyDown(machine, virtualKey, valid);
+        Assert.Equal(HookDisposition.Suppress, fresh.Disposition);
+        Assert.Equal(action, fresh.Action);
+    }
+
+    [Fact]
+    public void HeldPlainScroll_InvalidStates_StopUntilKeyUp()
+    {
+        var valid = Ctx(typingGuard: static () => false, unconditional: static () => false);
+        var cases = new Func<ShortcutContext>[]
+        {
+            () => Ctx(paused: true, typingGuard: ThrowBool, unconditional: ThrowBool),
+            () => Ctx(decision: new(ContextAction.AutoPaused, ContextReason.PerAppSkip, false), typingGuard: ThrowBool, unconditional: ThrowBool),
+            () => Ctx(decision: new(ContextAction.PassPlainKeys, ContextReason.SafeProfile, true), typingGuard: ThrowBool, unconditional: ThrowBool),
+            () => Ctx(decision: new(ContextAction.PassPlainKeys, ContextReason.PerAppHintsOnly, true), typingGuard: ThrowBool, unconditional: ThrowBool),
+            () => Ctx(foreground: Fg + 1, typingGuard: ThrowBool, unconditional: ThrowBool),
+            () => Ctx(scrollEnabled: false, typingGuard: ThrowBool, unconditional: ThrowBool),
+            () => Ctx(typingGuard: static () => true, unconditional: ThrowBool),
+            () => Ctx(keymap: JRemappedKeymap(), typingGuard: ThrowBool, unconditional: ThrowBool),
+        };
+
+        foreach (var makeInvalid in cases)
+        {
+            AssertHeldScrollStops(VirtualKeys.J, false, ShortcutAction.ScrollDown, valid, makeInvalid());
+        }
+    }
+
+    [Fact]
+    public void HeldCenteredScroll_InvalidStates_StopUntilKeyUp()
+    {
+        var valid = Ctx(typingGuard: static () => false, unconditional: static () => false);
+        var cases = new Func<ShortcutContext>[]
+        {
+            () => Ctx(paused: true, typingGuard: ThrowBool, unconditional: ThrowBool),
+            () => Ctx(decision: new(ContextAction.AutoPaused, ContextReason.PerAppSkip, false), typingGuard: ThrowBool, unconditional: ThrowBool),
+            () => Ctx(foreground: Fg + 1, typingGuard: ThrowBool, unconditional: ThrowBool),
+            () => Ctx(centerEnabled: false, typingGuard: ThrowBool, unconditional: ThrowBool),
+            () => Ctx(unconditional: static () => true, typingGuard: ThrowBool),
+            () => Ctx(keymap: JRemappedKeymap(), typingGuard: ThrowBool, unconditional: ThrowBool),
+        };
+
+        foreach (var makeInvalid in cases)
+        {
+            AssertHeldScrollStops(VirtualKeys.J, true, ShortcutAction.ScrollCenteredDown, valid, makeInvalid());
+        }
+    }
+
+    [Fact]
+    public void HeldScroll_ChangedModifiers_StopUntilKeyUp()
+    {
+        var valid = Ctx(typingGuard: static () => false, unconditional: static () => false);
+        var plainMachine = new ShortcutStateMachine();
+        Assert.Equal(ShortcutAction.ScrollDown, KeyDown(plainMachine, VirtualKeys.J, valid).Action);
+        Press(plainMachine, VirtualKeys.LAlt, valid);
+        var blockedPlain = KeyDown(plainMachine, VirtualKeys.J, valid, repeat: true);
+        Assert.Equal(HookDisposition.Suppress, blockedPlain.Disposition);
+        Assert.Equal(ShortcutAction.None, blockedPlain.Action);
+        Assert.Equal(HookDisposition.Suppress, KeyUp(plainMachine, VirtualKeys.J, valid).Disposition);
+
+        var centeredMachine = new ShortcutStateMachine();
+        Press(centeredMachine, VirtualKeys.LAlt, valid);
+        Assert.Equal(ShortcutAction.ScrollCenteredDown, KeyDown(centeredMachine, VirtualKeys.J, valid).Action);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(centeredMachine, VirtualKeys.LAlt, valid).Disposition);
+        var blockedCentered = KeyDown(centeredMachine, VirtualKeys.J, valid, repeat: true);
+        Assert.Equal(HookDisposition.Suppress, blockedCentered.Disposition);
+        Assert.Equal(ShortcutAction.None, blockedCentered.Action);
+        Assert.Equal(HookDisposition.Suppress, KeyUp(centeredMachine, VirtualKeys.J, valid).Disposition);
+        Press(centeredMachine, VirtualKeys.LAlt, valid);
+        Assert.Equal(ShortcutAction.ScrollCenteredDown, KeyDown(centeredMachine, VirtualKeys.J, valid).Action);
+    }
+
+    [Fact]
+    public void HeldScroll_ResetAndResyncHeldKey_DoesNotRestartUntilKeyUp()
+    {
+        var machine = new ShortcutStateMachine();
+        var valid = Ctx(typingGuard: static () => false, unconditional: static () => false);
+        Assert.Equal(ShortcutAction.ScrollDown, KeyDown(machine, VirtualKeys.J, valid).Action);
+
+        machine.Reset();
+        machine.ResyncHeldKey(VirtualKeys.J);
+
+        var repeat = KeyDown(machine, VirtualKeys.J, valid, repeat: true);
+        Assert.Equal(HookDisposition.Suppress, repeat.Disposition);
+        Assert.Equal(ShortcutAction.None, repeat.Action);
+        Assert.Equal(HookDisposition.Suppress, KeyUp(machine, VirtualKeys.J, valid).Disposition);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VirtualKeys.J, valid).Disposition);
+        Assert.Equal(ShortcutAction.ScrollDown, KeyDown(machine, VirtualKeys.J, valid).Action);
+    }
+
+    private static void AssertHeldScrollStops(
+        int virtualKey,
+        bool centered,
+        ShortcutAction action,
+        ShortcutContext valid,
+        ShortcutContext invalid)
+    {
+        var machine = new ShortcutStateMachine();
+        if (centered)
+        {
+            Press(machine, VirtualKeys.LAlt, valid);
+        }
+
+        Assert.Equal(action, KeyDown(machine, virtualKey, valid).Action);
+
+        var blocked = KeyDown(machine, virtualKey, invalid, repeat: true);
+        Assert.Equal(HookDisposition.Suppress, blocked.Disposition);
+        Assert.Equal(ShortcutAction.None, blocked.Action);
+
+        var restored = KeyDown(machine, virtualKey, valid, repeat: true);
+        Assert.Equal(HookDisposition.Suppress, restored.Disposition);
+        Assert.Equal(ShortcutAction.None, restored.Action);
+        Assert.Equal(HookDisposition.Suppress, KeyUp(machine, virtualKey, valid).Disposition);
+        Assert.Equal(action, KeyDown(machine, virtualKey, valid).Action);
+    }
+
+    private static Keymap JRemappedKeymap()
+    {
+        var layout = new FakeLayout(
+            producesLatinLetters: true,
+            new Dictionary<char, (int Vk, bool Shift)>
+            {
+                ['j'] = (VkA, false),
+                ['k'] = (VirtualKeys.K, false),
+            },
+            new Dictionary<int, char>
+            {
+                [VkA] = 'j',
+                [VirtualKeys.K] = 'k',
+            });
+        return new Keymap(new AppSettings { UseShiftF = false, UseAltSemicolon = false }, layout);
+    }
+
     [Fact]
     public void Shortcut_JK_RespectTypingGuardAndRepeats()
     {
@@ -847,13 +1166,13 @@ public class ShortcutStateMachineTests
         var jRepeat = KeyDown(machine, VirtualKeys.J, blocked, repeat: true);
         Assert.Equal(HookDisposition.Suppress, jRepeat.Disposition);
         Assert.Equal(ShortcutAction.ScrollDown, jRepeat.Action);
-        Assert.Equal(1, guardCalls);
+        Assert.Equal(2, guardCalls);
 
         var k = KeyDown(machine, VirtualKeys.K, blocked);
         Assert.Equal(ShortcutAction.ScrollUp, k.Action);
         var kRepeat = KeyDown(machine, VirtualKeys.K, blocked, repeat: true);
         Assert.Equal(ShortcutAction.ScrollUp, kRepeat.Action);
-        Assert.Equal(2, guardCalls);
+        Assert.Equal(4, guardCalls);
 
         var passed = new ShortcutStateMachine();
         var passCalls = 0;
@@ -923,13 +1242,13 @@ public class ShortcutStateMachineTests
         var jRepeat = KeyDown(machine, VirtualKeys.J, blocked, repeat: true);
         Assert.Equal(HookDisposition.Suppress, jRepeat.Disposition);
         Assert.Equal(ShortcutAction.ScrollCenteredDown, jRepeat.Action);
-        Assert.Equal(1, passCalls);
+        Assert.Equal(2, passCalls);
 
         var k = KeyDown(machine, VirtualKeys.K, blocked);
         Assert.Equal(ShortcutAction.ScrollCenteredUp, k.Action);
         var kRepeat = KeyDown(machine, VirtualKeys.K, blocked, repeat: true);
         Assert.Equal(ShortcutAction.ScrollCenteredUp, kRepeat.Action);
-        Assert.Equal(2, passCalls);
+        Assert.Equal(4, passCalls);
 
         var passed = new ShortcutStateMachine();
         var passCtx = Ctx(
@@ -1046,19 +1365,21 @@ public class ShortcutStateMachineTests
     }
 
     [Fact]
-    public void PendingG_ThenShiftF_WhenDisabled_FlushesOrdinaryReplay()
+    public void PendingG_ThenShiftF_WhenDisabled_PassesWithoutReplay()
     {
         var machine = new ShortcutStateMachine();
         var ctx = Ctx(hintsEnabled: false, typingGuard: static () => false);
         KeyDown(machine, VirtualKeys.G, ctx);
         Press(machine, VirtualKeys.LShift, ctx);
+        Assert.False(machine.HasPendingG);
 
         var decision = KeyDown(machine, VirtualKeys.F, ctx);
 
-        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
+        Assert.Equal(HookDisposition.PassThrough, decision.Disposition);
         Assert.Equal(ShortcutAction.None, decision.Action);
-        Assert.Equal(new[] { VirtualKeys.G, VirtualKeys.F }, decision.ReplayKeys);
+        Assert.Null(decision.ReplayKeys);
         Assert.False(machine.HasPendingG);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VirtualKeys.F, ctx).Disposition);
     }
 
     [Fact]
@@ -1080,19 +1401,21 @@ public class ShortcutStateMachineTests
     }
 
     [Fact]
-    public void PendingG_ThenAltSemicolon_WhenDisabled_FlushesOrdinaryReplay()
+    public void PendingG_ThenAltSemicolon_WhenDisabled_PassesWithoutReplay()
     {
         var machine = new ShortcutStateMachine();
         var ctx = Ctx(altEnabled: false, typingGuard: static () => false);
         KeyDown(machine, VirtualKeys.G, ctx);
         Press(machine, VirtualKeys.LAlt, ctx);
+        Assert.False(machine.HasPendingG);
 
         var decision = KeyDown(machine, VirtualKeys.SemicolonUs, ctx);
 
-        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
+        Assert.Equal(HookDisposition.PassThrough, decision.Disposition);
         Assert.Equal(ShortcutAction.None, decision.Action);
-        Assert.Equal(new[] { VirtualKeys.G, VirtualKeys.SemicolonUs }, decision.ReplayKeys);
+        Assert.Null(decision.ReplayKeys);
         Assert.False(machine.HasPendingG);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VirtualKeys.SemicolonUs, ctx).Disposition);
     }
 
     [Fact]
@@ -1145,19 +1468,21 @@ public class ShortcutStateMachineTests
     }
 
     [Fact]
-    public void PendingG_ThenShiftA_FlushesOrdinaryReplay()
+    public void PendingG_ThenShiftA_PassesWithoutReplay()
     {
         var machine = new ShortcutStateMachine();
         var ctx = Ctx(typingGuard: static () => false);
         KeyDown(machine, VirtualKeys.G, ctx);
         Press(machine, VirtualKeys.LShift, ctx);
+        Assert.False(machine.HasPendingG);
 
         var decision = KeyDown(machine, VkA, ctx);
 
-        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
+        Assert.Equal(HookDisposition.PassThrough, decision.Disposition);
         Assert.Equal(ShortcutAction.None, decision.Action);
-        Assert.Equal(new[] { VirtualKeys.G, VkA }, decision.ReplayKeys);
+        Assert.Null(decision.ReplayKeys);
         Assert.False(machine.HasPendingG);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VkA, ctx).Disposition);
     }
 
     [Fact]
@@ -1290,7 +1615,7 @@ public class ShortcutStateMachineTests
     }
 
     [Fact]
-    public void Trigger_PerAppSkip_SuppressesWithBlockedReason()
+    public void Skip_GuardedTrigger_PassesBothEdges()
     {
         var machine = new ShortcutStateMachine();
         var ctx = Ctx(
@@ -1299,16 +1624,99 @@ public class ShortcutStateMachineTests
             unconditional: ThrowBool);
         Press(machine, VirtualKeys.LShift, ctx);
 
-        var decision = KeyDown(machine, VirtualKeys.F, ctx);
+        var down = KeyDown(machine, VirtualKeys.F, ctx);
 
-        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
-        Assert.Equal(ShortcutAction.ContextBlocked, decision.Action);
-        Assert.Equal(ContextReason.PerAppSkip, decision.BlockedReason);
-        Assert.Null(decision.ReplayKeys);
-        Assert.False(decision.CancelOverlay);
-        Assert.True(machine.IsSuppressedKeyUp(VirtualKeys.F));
-        Assert.Equal(HookDisposition.Suppress, KeyUp(machine, VirtualKeys.F, ctx).Disposition);
+        Assert.Equal(HookDisposition.PassThrough, down.Disposition);
+        Assert.Equal(ShortcutAction.None, down.Action);
         Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VirtualKeys.F, ctx).Disposition);
+    }
+
+    [Fact]
+    public void Skip_GuardedTrigger_RepeatsPassAndKeyUpPasses()
+    {
+        var machine = new ShortcutStateMachine();
+        var ctx = Ctx(
+            decision: new(ContextAction.AutoPaused, ContextReason.PerAppSkip, false),
+            typingGuard: ThrowBool,
+            unconditional: ThrowBool);
+        Press(machine, VirtualKeys.LShift, ctx);
+
+        Assert.Equal(HookDisposition.PassThrough, KeyDown(machine, VirtualKeys.F, ctx).Disposition);
+        Assert.Equal(HookDisposition.PassThrough, KeyDown(machine, VirtualKeys.F, ctx, repeat: true).Disposition);
+        Assert.False(machine.IsSuppressedKeyUp(VirtualKeys.F));
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VirtualKeys.F, ctx).Disposition);
+    }
+
+    [Fact]
+    public void Skip_GuardedCustomTrigger_PassesBothEdges()
+    {
+        var keymap = CustomKeymap(new TriggerBinding { Chord = "Ctrl+J", Guarded = true });
+        var machine = new ShortcutStateMachine();
+        var ctx = Ctx(
+            keymap: keymap,
+            hintsEnabled: false,
+            altEnabled: false,
+            decision: new(ContextAction.AutoPaused, ContextReason.PerAppSkip, false),
+            typingGuard: ThrowBool,
+            unconditional: ThrowBool);
+        Press(machine, VirtualKeys.LCtrl, ctx);
+
+        var down = KeyDown(machine, VirtualKeys.J, ctx);
+
+        Assert.Equal(HookDisposition.PassThrough, down.Disposition);
+        Assert.Equal(ShortcutAction.None, down.Action);
+        Assert.Equal(HookDisposition.PassThrough, KeyDown(machine, VirtualKeys.J, ctx, repeat: true).Disposition);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VirtualKeys.J, ctx).Disposition);
+    }
+
+    [Fact]
+    public void Skip_UnguardedTriggers_SuppressWithBlockedReasonAndPausePasses()
+    {
+        var skipDecision = new ContextDecision(ContextAction.AutoPaused, ContextReason.PerAppSkip, false);
+
+        var altMachine = new ShortcutStateMachine();
+        var altCtx = Ctx(
+            decision: skipDecision,
+            typingGuard: ThrowBool,
+            unconditional: ThrowBool);
+        Press(altMachine, VirtualKeys.LAlt, altCtx);
+        var alt = KeyDown(altMachine, VirtualKeys.SemicolonUs, altCtx);
+        Assert.Equal(HookDisposition.Suppress, alt.Disposition);
+        Assert.Equal(ShortcutAction.ContextBlocked, alt.Action);
+        Assert.Equal(ContextReason.PerAppSkip, alt.BlockedReason);
+        Assert.Null(alt.ReplayKeys);
+        Assert.False(alt.CancelOverlay);
+        Assert.Equal(HookDisposition.Suppress, KeyDown(altMachine, VirtualKeys.SemicolonUs, altCtx, repeat: true).Disposition);
+        Assert.Equal(HookDisposition.Suppress, KeyUp(altMachine, VirtualKeys.SemicolonUs, altCtx).Disposition);
+
+        var pausedCtx = Ctx(
+            paused: true,
+            decision: skipDecision,
+            typingGuard: ThrowBool,
+            unconditional: ThrowBool);
+        var resumedMachine = new ShortcutStateMachine();
+        Press(resumedMachine, VirtualKeys.LAlt, pausedCtx);
+        Assert.Equal(HookDisposition.PassThrough, KeyDown(resumedMachine, VirtualKeys.SemicolonUs, pausedCtx).Disposition);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(resumedMachine, VirtualKeys.SemicolonUs, pausedCtx).Disposition);
+        var resumed = KeyDown(resumedMachine, VirtualKeys.SemicolonUs, altCtx);
+        Assert.Equal(HookDisposition.Suppress, resumed.Disposition);
+        Assert.Equal(ShortcutAction.ContextBlocked, resumed.Action);
+
+        var keymap = CustomKeymap(new TriggerBinding { Chord = "Ctrl+J", Guarded = false });
+        var customMachine = new ShortcutStateMachine();
+        var customCtx = Ctx(
+            keymap: keymap,
+            hintsEnabled: false,
+            altEnabled: false,
+            decision: skipDecision,
+            typingGuard: ThrowBool,
+            unconditional: ThrowBool);
+        Press(customMachine, VirtualKeys.LCtrl, customCtx);
+        var custom = KeyDown(customMachine, VirtualKeys.J, customCtx);
+        Assert.Equal(HookDisposition.Suppress, custom.Disposition);
+        Assert.Equal(ShortcutAction.ContextBlocked, custom.Action);
+        Assert.Equal(ContextReason.PerAppSkip, custom.BlockedReason);
+        Assert.Equal(HookDisposition.Suppress, KeyUp(customMachine, VirtualKeys.J, customCtx).Disposition);
     }
 
     [Theory]
@@ -1362,6 +1770,53 @@ public class ShortcutStateMachineTests
         Assert.Equal(HookDisposition.PassThrough, decision.Disposition);
         Assert.Equal(ShortcutAction.None, decision.Action);
         Assert.Equal(ContextReason.None, decision.BlockedReason);
+    }
+
+    [Fact]
+    public void UnknownContext_ExplicitTrigger_PassesWithoutOpening()
+    {
+        var decision = new ContextDecision(ContextAction.PassPlainKeys, ContextReason.None, false);
+        var shiftMachine = new ShortcutStateMachine();
+        var shiftCtx = Ctx(decision: decision, typingGuard: ThrowBool, unconditional: ThrowBool);
+        Press(shiftMachine, VirtualKeys.LShift, shiftCtx);
+
+        var shift = KeyDown(shiftMachine, VirtualKeys.F, shiftCtx);
+        Assert.Equal(HookDisposition.PassThrough, shift.Disposition);
+        Assert.Equal(ShortcutAction.None, shift.Action);
+        Assert.Equal(ContextReason.None, shift.BlockedReason);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(shiftMachine, VirtualKeys.F, shiftCtx).Disposition);
+
+        var altMachine = new ShortcutStateMachine();
+        var altCtx = Ctx(decision: decision, typingGuard: ThrowBool, unconditional: ThrowBool);
+        Press(altMachine, VirtualKeys.LAlt, altCtx);
+        var alt = KeyDown(altMachine, VirtualKeys.SemicolonUs, altCtx);
+        Assert.Equal(HookDisposition.PassThrough, alt.Disposition);
+        Assert.Equal(ShortcutAction.None, alt.Action);
+        Assert.Equal(ContextReason.None, alt.BlockedReason);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(altMachine, VirtualKeys.SemicolonUs, altCtx).Disposition);
+
+        var resolvedCtx = Ctx(decision: new(ContextAction.AllowAll, ContextReason.None, true), typingGuard: static () => false);
+        Press(shiftMachine, VirtualKeys.LShift, resolvedCtx);
+        var resolved = KeyDown(shiftMachine, VirtualKeys.F, resolvedCtx);
+        Assert.Equal(HookDisposition.Suppress, resolved.Disposition);
+        Assert.Equal(ShortcutAction.ShowHints, resolved.Action);
+    }
+
+    [Fact]
+    public void UnknownContext_PauseHotkeyStillWorks()
+    {
+        var machine = new ShortcutStateMachine();
+        var ctx = Ctx(
+            decision: new(ContextAction.PassPlainKeys, ContextReason.None, false),
+            typingGuard: ThrowBool,
+            unconditional: ThrowBool);
+        Press(machine, VirtualKeys.LCtrl, ctx);
+        Press(machine, VirtualKeys.LAlt, ctx);
+
+        var pause = KeyDown(machine, VirtualKeys.F12, ctx);
+
+        Assert.Equal(HookDisposition.Suppress, pause.Disposition);
+        Assert.Equal(ShortcutAction.PauseToggle, pause.Action);
     }
 
     [Fact]
@@ -1470,7 +1925,7 @@ public class ShortcutStateMachineTests
     }
 
     [Fact]
-    public void PendingG_WhenFocusInputDisabled_ReplaysAsPlainText()
+    public void PendingG_WhenFocusInputDisabled_PassesKeyWithoutReplay()
     {
         var machine = new ShortcutStateMachine();
         KeyDown(machine, VirtualKeys.G, Ctx(typingGuard: static () => false));
@@ -1479,14 +1934,15 @@ public class ShortcutStateMachineTests
         var disabled = Ctx(focusEnabled: false, typingGuard: ThrowBool, unconditional: ThrowBool);
         var decision = KeyDown(machine, VirtualKeys.I, disabled);
 
-        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
+        Assert.Equal(HookDisposition.PassThrough, decision.Disposition);
         Assert.Equal(ShortcutAction.None, decision.Action);
-        Assert.Equal(new[] { VirtualKeys.G, VirtualKeys.I }, decision.ReplayKeys);
+        Assert.Null(decision.ReplayKeys);
         Assert.False(machine.HasPendingG);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VirtualKeys.I, disabled).Disposition);
     }
 
     [Fact]
-    public void PendingG_WhenFocusInputDisabled_DuplicateGReplaysAsPlainText()
+    public void PendingG_WhenFocusInputDisabled_DuplicateGPassesWithoutReplay()
     {
         var start = Ctx(typingGuard: static () => false);
         var machine = new ShortcutStateMachine();
@@ -1497,10 +1953,11 @@ public class ShortcutStateMachineTests
         var disabled = Ctx(focusEnabled: false, typingGuard: ThrowBool, unconditional: ThrowBool);
         var decision = KeyDown(machine, VirtualKeys.G, disabled);
 
-        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
+        Assert.Equal(HookDisposition.PassThrough, decision.Disposition);
         Assert.Equal(ShortcutAction.None, decision.Action);
-        Assert.Equal(new[] { VirtualKeys.G, VirtualKeys.G }, decision.ReplayKeys);
+        Assert.Null(decision.ReplayKeys);
         Assert.False(machine.HasPendingG);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VirtualKeys.G, disabled).Disposition);
     }
 
     [Fact]
@@ -1528,7 +1985,7 @@ public class ShortcutStateMachineTests
     }
 
     [Fact]
-    public void PendingG_WhenContextStopsAllowing_ReplaysAsPlainText()
+    public void PendingG_WhenContextStopsAllowing_PassesKeyWithoutReplay()
     {
         var machine = new ShortcutStateMachine();
         KeyDown(machine, VirtualKeys.G, Ctx(typingGuard: static () => false));
@@ -1540,10 +1997,11 @@ public class ShortcutStateMachineTests
             unconditional: ThrowBool);
         var decision = KeyDown(machine, VirtualKeys.I, safe);
 
-        Assert.Equal(HookDisposition.Suppress, decision.Disposition);
+        Assert.Equal(HookDisposition.PassThrough, decision.Disposition);
         Assert.Equal(ShortcutAction.None, decision.Action);
-        Assert.Equal(new[] { VirtualKeys.G, VirtualKeys.I }, decision.ReplayKeys);
+        Assert.Null(decision.ReplayKeys);
         Assert.False(machine.HasPendingG);
+        Assert.Equal(HookDisposition.PassThrough, KeyUp(machine, VirtualKeys.I, safe).Disposition);
     }
 
     [Fact]
@@ -1591,7 +2049,7 @@ public class ShortcutStateMachineTests
         KeyDown(machine, VirtualKeys.G, Ctx(typingGuard: static () => false));
         Assert.True(machine.HasPendingG);
 
-        var disabled = Ctx(scrollEnabled: false, typingGuard: ThrowBool, unconditional: ThrowBool);
+        var disabled = Ctx(scrollEnabled: false, typingGuard: static () => false, unconditional: ThrowBool);
         var decision = KeyDown(machine, VirtualKeys.J, disabled);
 
         Assert.Equal(HookDisposition.Suppress, decision.Disposition);
@@ -1648,7 +2106,7 @@ public class ShortcutStateMachineTests
     }
 
     [Fact]
-    public void RemappedFocusStartKey_Gi_UsesKeymapFocusEndAndReplaysPair()
+    public void RemappedFocusStartKey_Gi_UsesKeymapFocusEndAndPassesWhenGuardChanges()
     {
         const int remappedG = 0x55;
         var keymap = RemappedFocusKeymap();
@@ -1667,10 +2125,27 @@ public class ShortcutStateMachineTests
         KeyDown(replayMachine, remappedG, focusCtx);
         var passGuard = Ctx(keymap: keymap, typingGuard: static () => true, unconditional: static () => false);
         var replay = KeyDown(replayMachine, VirtualKeys.I, passGuard);
-        Assert.Equal(HookDisposition.Suppress, replay.Disposition);
+        Assert.Equal(HookDisposition.PassThrough, replay.Disposition);
         Assert.Equal(ShortcutAction.None, replay.Action);
-        Assert.Equal(new[] { remappedG, VirtualKeys.I }, replay.ReplayKeys);
+        Assert.Null(replay.ReplayKeys);
         Assert.False(replayMachine.HasPendingG);
+    }
+
+    [Fact]
+    public void RemappedFocusStartKey_TimeoutReplaysRemappedKey()
+    {
+        const int remappedG = 0x55;
+        var keymap = RemappedFocusKeymap();
+        var ctx = Ctx(keymap: keymap, typingGuard: static () => false, unconditional: static () => false);
+        var machine = new ShortcutStateMachine();
+        Assert.Equal(HookDisposition.Suppress, KeyDown(machine, remappedG, ctx).Disposition);
+        Assert.True(machine.HasPendingG);
+
+        var decision = machine.ProcessPendingGTimeout(ctx, long.MaxValue);
+
+        Assert.Equal(HookDisposition.PassThrough, decision.Disposition);
+        Assert.Equal(new[] { remappedG }, decision.ReplayKeys);
+        Assert.False(machine.HasPendingG);
     }
 
     [Fact]

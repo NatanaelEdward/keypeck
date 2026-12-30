@@ -32,6 +32,7 @@ public class BoundedLogQueueTests
         queue.Enqueue("d");
 
         Assert.Equal(3, queue.Count);
+        Assert.Equal(1, queue.DroppedCount);
         Assert.True(queue.TryDequeue(out var first));
         Assert.Equal("b", first);
         Assert.True(queue.TryDequeue(out var second));

@@ -23,4 +23,8 @@
     <ProjectReference Include="..\KeyPeck.Core\KeyPeck.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="KeyPeck.Windows.Tests" />
+  </ItemGroup>
+
 </Project>

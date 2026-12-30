@@ -10,7 +10,6 @@ internal sealed class TypingGuard : IDisposable
 {
     private const long HangAbandonMilliseconds = 2000;
     private const int MaxAbandonedWorkers = 2;
-    private const long SnapshotMaxAgeMs = 1500;
     private const int FallbackRefreshIntervalMs = 1500;
 
     private static readonly int GuiThreadInfoSize = Marshal.SizeOf<NativeMethods.GUITHREADINFO>();
@@ -79,6 +78,8 @@ internal sealed class TypingGuard : IDisposable
 
     public Action? ForegroundChanged { get; set; }
 
+    public long Version => _monitor.Version;
+
     public void Dispose()
     {
         if (_disposed)
@@ -132,11 +133,10 @@ internal sealed class TypingGuard : IDisposable
 
         var snapshot = _monitor.Snapshot;
         if (snapshot != null
-            && TypingGuardPolicy.IsSnapshotFresh(
+            && TypingGuardPolicy.IsSnapshotCurrent(
                 snapshot.Foreground == foreground,
-                snapshot.Version == _monitor.Version,
-                Environment.TickCount64 - snapshot.Ticks,
-                SnapshotMaxAgeMs))
+                LayoutMatches(snapshot, foreground),
+                snapshot.Version == _monitor.Version))
         {
             return snapshot.SkipProcess;
         }
@@ -153,18 +153,16 @@ internal sealed class TypingGuard : IDisposable
         var foreground = NativeMethods.GetForegroundWindow();
         var snapshot = _monitor.Snapshot;
         if (snapshot?.Context is { } context
-            && TypingGuardPolicy.IsSnapshotUsable(
+            && TypingGuardPolicy.IsSnapshotCurrent(
                 snapshot.Foreground == foreground,
                 LayoutMatches(snapshot, foreground),
-                snapshot.Version == _monitor.Version,
-                Environment.TickCount64 - snapshot.Ticks,
-                SnapshotMaxAgeMs))
+                snapshot.Version == _monitor.Version))
         {
             return ContextPolicy.Evaluate(context with { Paused = paused });
         }
 
         _monitor.RequestRefresh();
-        return new ContextDecision(ContextAction.PassPlainKeys, ContextReason.None, true);
+        return ContextPolicy.UnknownContext;
     }
 
     public void Refresh()
@@ -182,12 +180,10 @@ internal sealed class TypingGuard : IDisposable
             var foreground = NativeMethods.GetForegroundWindow();
             var snapshot = _monitor.Snapshot;
             if (snapshot?.Keymap is { } keymap
-                && TypingGuardPolicy.IsSnapshotUsable(
+                && TypingGuardPolicy.IsSnapshotCurrent(
                     snapshot.Foreground == foreground,
                     LayoutMatches(snapshot, foreground),
-                    snapshot.Version == _monitor.Version,
-                    Environment.TickCount64 - snapshot.Ticks,
-                    SnapshotMaxAgeMs))
+                    snapshot.Version == _monitor.Version))
             {
                 return keymap;
             }

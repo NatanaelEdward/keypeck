@@ -1,10 +1,20 @@
 namespace KeyPeck.Core;
 
-// Single-producer/single-consumer bounded ring used to hand replayed keys from the
+public readonly record struct KeyReplayBatch(
+    long Foreground,
+    long Generation,
+    int FirstKey,
+    int SecondKey,
+    int KeyCount)
+{
+    public bool HasSecond => KeyCount > 1;
+}
+
+// Single-producer/single-consumer bounded ring used to hand replayed key batches from the
 // hook thread to the replay worker without locks or unbounded growth.
 public sealed class KeyReplayQueue
 {
-    private readonly int[] _buffer;
+    private readonly KeyReplayBatch[] _buffer;
     private readonly int _capacity;
     private long _head;
     private long _tail;
@@ -16,43 +26,63 @@ public sealed class KeyReplayQueue
             throw new ArgumentOutOfRangeException(nameof(capacity));
         }
 
-        _buffer = new int[capacity];
+        _buffer = new KeyReplayBatch[capacity];
         _capacity = capacity;
     }
 
     public int Count => (int)(Volatile.Read(ref _head) - Volatile.Read(ref _tail));
 
-    public bool TryEnqueue(IReadOnlyList<int> keys)
+    public bool TryEnqueue(IReadOnlyList<int> keys, long foreground, long generation)
     {
         ArgumentNullException.ThrowIfNull(keys);
-        var head = Volatile.Read(ref _head);
-        var tail = Volatile.Read(ref _tail);
-        if (keys.Count > _capacity - (head - tail))
+        if (keys.Count == 0)
+        {
+            return true;
+        }
+
+        if (keys.Count > 2)
         {
             return false;
         }
 
-        for (var i = 0; i < keys.Count; i++)
+        var head = Volatile.Read(ref _head);
+        var tail = Volatile.Read(ref _tail);
+        if (head - tail >= _capacity)
         {
-            _buffer[(int)((head + i) % _capacity)] = keys[i];
+            return false;
         }
 
-        Volatile.Write(ref _head, head + keys.Count);
+        _buffer[(int)(head % _capacity)] = new KeyReplayBatch(
+            foreground,
+            generation,
+            keys[0],
+            keys.Count > 1 ? keys[1] : 0,
+            keys.Count);
+        Volatile.Write(ref _head, head + 1);
         return true;
     }
 
-    public bool TryDequeue(out int key)
+    public bool TryDequeue(long currentGeneration, out KeyReplayBatch batch)
     {
-        var tail = Volatile.Read(ref _tail);
-        var head = Volatile.Read(ref _head);
-        if (tail == head)
+        while (true)
         {
-            key = 0;
-            return false;
-        }
+            var tail = Volatile.Read(ref _tail);
+            var head = Volatile.Read(ref _head);
+            if (tail == head)
+            {
+                batch = default;
+                return false;
+            }
 
-        key = _buffer[(int)(tail % _capacity)];
-        Volatile.Write(ref _tail, tail + 1);
-        return true;
+            var item = _buffer[(int)(tail % _capacity)];
+            Volatile.Write(ref _tail, tail + 1);
+            if (item.Generation != currentGeneration)
+            {
+                continue;
+            }
+
+            batch = item;
+            return true;
+        }
     }
 }

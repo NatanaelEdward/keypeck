@@ -40,6 +40,9 @@ public readonly record struct ContextDecision(ContextAction Action, ContextReaso
 
 public static class ContextPolicy
 {
+    public static ContextDecision UnknownContext { get; } =
+        new(ContextAction.PassPlainKeys, ContextReason.None, false);
+
     public static ContextDecision Evaluate(in ContextInput input)
     {
         if (input.Paused)

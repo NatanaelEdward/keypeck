@@ -31,6 +31,26 @@ internal static class DebugLog
         Enabled = EnvEnabled || settingsEnabled;
     }
 
+    public static void WriteFailure(string operation, Exception exception)
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        Write($"{operation} failed type={exception.GetType().Name}");
+    }
+
+    public static void WriteFailure(string operation, int expected, int actual, int error)
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        Write($"{operation} failed expected={expected} actual={actual} error={error}");
+    }
+
     public static void Write(string message)
     {
         if (!Enabled)

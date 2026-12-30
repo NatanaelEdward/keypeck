@@ -44,4 +44,64 @@ public class TargetPolicyTests
     {
         Assert.Equal(expected, TargetPolicy.WindowSortPriority(isForeground, windowClass));
     }
+
+    [Fact]
+    public void DelayedClick_ChangedRoot_Aborts()
+    {
+        Assert.False(TargetPolicy.CanDispatchClick(
+            cancellationRequested: false,
+            expired: false,
+            actionCurrent: true,
+            modifiersDown: false,
+            foregroundMatches: true,
+            pointInBounds: true,
+            expectedRootPresent: true,
+            rootMatches: false));
+    }
+
+    [Fact]
+    public void DelayedClick_UnchangedBackgroundRoot_Allows()
+    {
+        // The intended target root may be a visible background window; only the
+        // original foreground and the root under the point must stay unchanged.
+        Assert.True(TargetPolicy.CanDispatchClick(
+            cancellationRequested: false,
+            expired: false,
+            actionCurrent: true,
+            modifiersDown: false,
+            foregroundMatches: true,
+            pointInBounds: true,
+            expectedRootPresent: true,
+            rootMatches: true));
+    }
+
+    [Theory]
+    [InlineData(true, false, true, false, true, true, true, true)]
+    [InlineData(false, true, true, false, true, true, true, true)]
+    [InlineData(false, false, false, false, true, true, true, true)]
+    [InlineData(false, false, true, true, true, true, true, true)]
+    [InlineData(false, false, true, false, false, true, true, true)]
+    [InlineData(false, false, true, false, true, false, true, true)]
+    [InlineData(false, false, true, false, true, true, false, true)]
+    [InlineData(false, false, true, false, true, true, true, false)]
+    public void DelayedClick_AnyFinalCheckFailure_Aborts(
+        bool cancelled,
+        bool expired,
+        bool actionCurrent,
+        bool modifiersDown,
+        bool foregroundMatches,
+        bool pointInBounds,
+        bool expectedRootPresent,
+        bool rootMatches)
+    {
+        Assert.False(TargetPolicy.CanDispatchClick(
+            cancelled,
+            expired,
+            actionCurrent,
+            modifiersDown,
+            foregroundMatches,
+            pointInBounds,
+            expectedRootPresent,
+            rootMatches));
+    }
 }

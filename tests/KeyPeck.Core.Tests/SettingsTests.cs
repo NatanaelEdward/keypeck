@@ -45,26 +45,71 @@ public class SettingsTests : IDisposable
         Assert.Empty(loaded.ExtraSkippedProcesses);
     }
 
-    [Fact]
-    public void Load_CorruptJson_ReturnsDefaults()
+    [Theory]
+    [InlineData("{ \"UseShiftF\": tru")]
+    [InlineData("null")]
+    public void Load_CorruptJson_UsesSafeAndPreservesBytes(string corruptJson)
     {
-        File.WriteAllText(SettingsPath, "{ not valid json");
-        var loaded = new SettingsStore(SettingsPath).Load();
+        var originalBytes = System.Text.Encoding.UTF8.GetBytes(corruptJson);
+        File.WriteAllBytes(SettingsPath, originalBytes);
+        var store = new SettingsStore(SettingsPath);
+
+        var loaded = store.Load(out var recovered, out var backupFailed);
+
+        Assert.True(recovered);
+        Assert.False(backupFailed);
+        Assert.Equal(UserProfile.Safe, loaded.Profile);
         Assert.True(loaded.UseShiftF);
         Assert.True(loaded.UseAltSemicolon);
         Assert.True(loaded.SkipBrowsers);
         Assert.Empty(loaded.ExtraSkippedProcesses);
-        Assert.True(File.Exists(SettingsPath + ".corrupt"));
+        Assert.Equal(originalBytes, File.ReadAllBytes(SettingsPath));
+        Assert.Equal(originalBytes, File.ReadAllBytes(SettingsPath + ".corrupt"));
+        Assert.True(File.Exists(SettingsPath));
     }
 
     [Fact]
-    public void Load_CorruptJson_PreservesOriginalInBackup()
+    public void Load_CorruptJson_BackupFailure_ReturnsSafeReadOnlyAndPreservesOriginal()
     {
-        const string corrupt = "{ \"UseShiftF\": tru";
-        File.WriteAllText(SettingsPath, corrupt);
-        var loaded = new SettingsStore(SettingsPath).Load();
-        Assert.True(loaded.UseShiftF);
-        Assert.Equal(corrupt, File.ReadAllText(SettingsPath + ".corrupt"));
+        var originalBytes = System.Text.Encoding.UTF8.GetBytes("{ \"UseShiftF\": tru");
+        File.WriteAllBytes(SettingsPath, originalBytes);
+        Directory.CreateDirectory(SettingsPath + ".corrupt");
+        var store = new SettingsStore(SettingsPath);
+
+        var loaded = store.Load(out var recovered, out var backupFailed);
+
+        Assert.True(recovered);
+        Assert.True(backupFailed);
+        Assert.Equal(UserProfile.Safe, loaded.Profile);
+        Assert.Equal(originalBytes, File.ReadAllBytes(SettingsPath));
+        Assert.Throws<IOException>(() => store.Save(new AppSettings { Profile = UserProfile.Full }));
+        Assert.Equal(originalBytes, File.ReadAllBytes(SettingsPath));
+    }
+
+    [Fact]
+    public void Load_EmptyObject_KeepsLegacyFullProfile()
+    {
+        File.WriteAllText(SettingsPath, "{}");
+        var loaded = new SettingsStore(SettingsPath).Load(out var recovered, out var backupFailed);
+        Assert.False(recovered);
+        Assert.False(backupFailed);
+        Assert.Equal(UserProfile.Full, loaded.Profile);
+    }
+
+    [Fact]
+    public void Load_ExplicitFullAndSafe_ArePreserved()
+    {
+        File.WriteAllText(SettingsPath, "{\"Profile\":\"Full\",\"UseShiftF\":true,\"UseAltSemicolon\":false}");
+        var full = new SettingsStore(SettingsPath).Load();
+        Assert.Equal(UserProfile.Full, full.Profile);
+        Assert.True(full.UseShiftF);
+        Assert.False(full.UseAltSemicolon);
+
+        File.WriteAllText(SettingsPath, "{\"Profile\":\"Safe\",\"UseShiftF\":false,\"UseAltSemicolon\":true}");
+        var safe = new SettingsStore(SettingsPath).Load();
+        Assert.Equal(UserProfile.Safe, safe.Profile);
+        Assert.False(safe.UseShiftF);
+        Assert.True(safe.UseAltSemicolon);
     }
 
     [Fact]
@@ -135,6 +180,21 @@ public class SettingsTests : IDisposable
         store.Save(new AppSettings());
         Assert.False(File.Exists(SettingsPath + ".tmp"));
         Assert.True(File.Exists(SettingsPath));
+    }
+
+    [Fact]
+    public void Save_LockedTarget_FailsWithoutOverwritingOrLeavingTempFile()
+    {
+        var store = new SettingsStore(SettingsPath);
+        store.Save(new AppSettings { Profile = UserProfile.Safe, UseShiftF = true });
+        var originalBytes = File.ReadAllBytes(SettingsPath);
+        using (var locked = new FileStream(SettingsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.ThrowsAny<Exception>(() => store.Save(new AppSettings { Profile = UserProfile.Full }));
+        }
+
+        Assert.Equal(originalBytes, File.ReadAllBytes(SettingsPath));
+        Assert.False(File.Exists(SettingsPath + ".tmp"));
     }
 
     [Fact]

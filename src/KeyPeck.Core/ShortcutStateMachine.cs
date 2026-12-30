@@ -113,6 +113,7 @@ public sealed class ShortcutStateMachine
     private readonly bool[] _passedDown = new bool[KeyCount];
     private readonly bool[] _scrollRepeat = new bool[KeyCount];
     private readonly ShortcutAction[] _scrollActions = new ShortcutAction[KeyCount];
+    private readonly long[] _scrollForegrounds = new long[KeyCount];
     private int _latchedVk;
     private int _pendingGStartVk;
     private bool _pendingG;
@@ -142,6 +143,11 @@ public sealed class ShortcutStateMachine
         if (IsModifierKey(virtualKey))
         {
             _modifiers.OnKey(virtualKey, isDown);
+            if (isDown)
+            {
+                ClearPendingG();
+            }
+
             return PassDecision;
         }
 
@@ -167,6 +173,7 @@ public sealed class ShortcutStateMachine
             _passedDown[virtualKey] = false;
             _scrollRepeat[virtualKey] = false;
             _scrollActions[virtualKey] = ShortcutAction.None;
+            _scrollForegrounds[virtualKey] = 0;
         }
 
         var modifiers = _modifiers.Current;
@@ -228,12 +235,16 @@ public sealed class ShortcutStateMachine
         {
             if (_scrollRepeat[virtualKey])
             {
-                if (context.Paused)
+                var action = _scrollActions[virtualKey];
+                if (!IsScrollRepeatValid(virtualKey, action, modifiers, context, keymap))
                 {
+                    _scrollRepeat[virtualKey] = false;
+                    _scrollActions[virtualKey] = ShortcutAction.None;
+                    _scrollForegrounds[virtualKey] = 0;
                     return SuppressDecision;
                 }
 
-                return SuppressForAction(_scrollActions[virtualKey]);
+                return SuppressForAction(action);
             }
 
             if (_suppressed[virtualKey] || virtualKey == _latchedVk)
@@ -256,6 +267,13 @@ public sealed class ShortcutStateMachine
         {
             if (decision.Action == ContextAction.AutoPaused || !decision.AllowExplicitTrigger)
             {
+                // Skip snapshots cannot tell whether focus is editable, so guarded triggers type normally.
+                if (guarded && decision.Reason == ContextReason.PerAppSkip)
+                {
+                    MarkPassed(virtualKey);
+                    return PassDecision;
+                }
+
                 return BlockTrigger(virtualKey, decision.Reason);
             }
 
@@ -339,7 +357,12 @@ public sealed class ShortcutStateMachine
         var startVk = _pendingGStartVk;
         ClearPendingG();
 
-        if (!sameForeground || paused || context.TypingGuardPass())
+        if (!sameForeground
+            || paused
+            || !context.FocusInputEnabled
+            || context.ContextDecision.Action != ContextAction.AllowAll
+            || context.TypingGuardPass()
+            || context.UnconditionalPass())
         {
             return PassDecision;
         }
@@ -358,11 +381,28 @@ public sealed class ShortcutStateMachine
         Array.Clear(_passedDown, 0, KeyCount);
         Array.Clear(_scrollRepeat, 0, KeyCount);
         Array.Clear(_scrollActions, 0, KeyCount);
+        Array.Clear(_scrollForegrounds, 0, KeyCount);
         _latchedVk = 0;
         _pendingGStartVk = 0;
         _pendingG = false;
         _pendingGForeground = 0;
         _pendingGDeadline = 0;
+    }
+
+    public void ResyncHeldKey(int virtualKey)
+    {
+        if (!IsTracked(virtualKey) || IsModifierKey(virtualKey))
+        {
+            return;
+        }
+
+        // A key held across ResetInputState stays suppressed until its physical release.
+        _pressed[virtualKey] = true;
+        _suppressed[virtualKey] = true;
+        _passedDown[virtualKey] = false;
+        _scrollRepeat[virtualKey] = false;
+        _scrollActions[virtualKey] = ShortcutAction.None;
+        _scrollForegrounds[virtualKey] = 0;
     }
 
     // Clears pending g without dropping modifier or suppressed-key state (pause/tray).
@@ -389,9 +429,24 @@ public sealed class ShortcutStateMachine
     {
         decision = PassDecision;
 
+        if (context.Paused
+            || _pendingGForeground != context.ForegroundId
+            || !context.FocusInputEnabled
+            || context.ContextDecision.Action != ContextAction.AllowAll)
+        {
+            ClearPendingG();
+            return false;
+        }
+
+        if (context.TypingGuardPass())
+        {
+            // Typing eligibility changed; drop the prefix and let this physical key route normally.
+            ClearPendingG();
+            return false;
+        }
+
         if (keymap.MatchesFocusStart(virtualKey, ModifierKeys.None))
         {
-            var sameForeground = _pendingGForeground == context.ForegroundId;
             if (!keymap.MatchesFocusStart(virtualKey, modifiers))
             {
                 if (IsGlobalCommandKey(virtualKey, modifiers, context, keymap))
@@ -402,72 +457,35 @@ public sealed class ShortcutStateMachine
 
                 ClearPendingG();
                 MarkPassed(virtualKey);
-                if (sameForeground && !context.Paused)
-                {
-                    decision = ReplaySinglePass(virtualKey);
-                    return true;
-                }
-
                 return false;
             }
 
-            var focusCanStart = context.FocusInputEnabled
-                && context.ContextDecision.Action == ContextAction.AllowAll;
-            if (focusCanStart)
+            if (repeat)
             {
-                if (repeat)
-                {
-                    decision = SuppressDecision;
-                    return true;
-                }
-
-                if (sameForeground && !context.Paused)
-                {
-                    ClearPendingG();
-                    if (context.TypingGuardPass())
-                    {
-                        MarkPassed(virtualKey);
-                        decision = ReplaySinglePass(virtualKey);
-                        return true;
-                    }
-
-                    MarkSuppressed(virtualKey);
-                    StartPendingG(context, virtualKey);
-                    decision = ReplaySingleSuppress(virtualKey);
-                    return true;
-                }
-
-                ClearPendingG();
-                return false;
-            }
-        }
-
-        var focusCanRun = context.FocusInputEnabled
-            && context.ContextDecision.Action == ContextAction.AllowAll;
-        if (!repeat && focusCanRun && keymap.MatchesFocusEnd(virtualKey, modifiers))
-        {
-            var sameForeground = _pendingGForeground == context.ForegroundId;
-            if (sameForeground && !context.Paused)
-            {
-                var startVk = _pendingGStartVk;
-                if (!context.TypingGuardPass() && !context.UnconditionalPass())
-                {
-                    ClearPendingG();
-                    MarkSuppressed(virtualKey);
-                    _latchedVk = virtualKey;
-                    decision = FocusInputDecision;
-                    return true;
-                }
-
-                ClearPendingG();
-                MarkSuppressed(virtualKey);
-                _latchedVk = virtualKey;
-                decision = ReplayTwoSuppress(startVk, virtualKey);
+                decision = SuppressDecision;
                 return true;
             }
 
             ClearPendingG();
-            return false;
+            MarkSuppressed(virtualKey);
+            StartPendingG(context, virtualKey);
+            decision = ReplaySingleSuppress(virtualKey);
+            return true;
+        }
+
+        if (!repeat && keymap.MatchesFocusEnd(virtualKey, modifiers))
+        {
+            if (context.UnconditionalPass())
+            {
+                ClearPendingG();
+                return false;
+            }
+
+            ClearPendingG();
+            MarkSuppressed(virtualKey);
+            _latchedVk = virtualKey;
+            decision = FocusInputDecision;
+            return true;
         }
 
         if (repeat
@@ -486,23 +504,16 @@ public sealed class ShortcutStateMachine
             return false;
         }
 
-        var foregroundMatches = _pendingGForeground == context.ForegroundId;
-        if (foregroundMatches && !context.Paused)
+        var wasPassedDown = _passedDown[virtualKey];
+        var startVk = _pendingGStartVk;
+        ClearPendingG();
+        if (!wasPassedDown)
         {
-            var wasPassedDown = _passedDown[virtualKey];
-            var startVk = _pendingGStartVk;
-            ClearPendingG();
-            if (!wasPassedDown)
-            {
-                MarkSuppressed(virtualKey);
-            }
-
-            decision = ReplayTwoSuppress(startVk, virtualKey);
-            return true;
+            MarkSuppressed(virtualKey);
         }
 
-        ClearPendingG();
-        return false;
+        decision = ReplayTwoSuppress(startVk, virtualKey);
+        return true;
     }
 
     private static bool IsTriggerEnabled(TriggerKind kind, ShortcutContext context) => kind switch
@@ -598,6 +609,7 @@ public sealed class ShortcutStateMachine
 
         _scrollRepeat[virtualKey] = true;
         _scrollActions[virtualKey] = action;
+        _scrollForegrounds[virtualKey] = context.ForegroundId;
         MarkSuppressed(virtualKey);
         return SuppressForAction(action);
     }
@@ -615,8 +627,48 @@ public sealed class ShortcutStateMachine
 
         _scrollRepeat[virtualKey] = true;
         _scrollActions[virtualKey] = action;
+        _scrollForegrounds[virtualKey] = context.ForegroundId;
         MarkSuppressed(virtualKey);
         return SuppressForAction(action);
+    }
+
+    private bool IsScrollRepeatValid(
+        int virtualKey,
+        ShortcutAction action,
+        ModifierKeys modifiers,
+        ShortcutContext context,
+        Keymap keymap)
+    {
+        if (context.Paused
+            || context.ContextDecision.Action != ContextAction.AllowAll
+            || _scrollForegrounds[virtualKey] != context.ForegroundId)
+        {
+            return false;
+        }
+
+        switch (action)
+        {
+            case ShortcutAction.ScrollDown:
+            case ShortcutAction.ScrollUp:
+                return context.ScrollKeysEnabled
+                    && keymap.MatchesGlobalAction(
+                        action == ShortcutAction.ScrollDown ? GlobalAction.ScrollDown : GlobalAction.ScrollUp,
+                        virtualKey,
+                        modifiers)
+                    && !context.TypingGuardPass();
+            case ShortcutAction.ScrollCenteredDown:
+            case ShortcutAction.ScrollCenteredUp:
+                return context.CenterScrollEnabled
+                    && keymap.MatchesGlobalAction(
+                        action == ShortcutAction.ScrollCenteredDown
+                            ? GlobalAction.ScrollCenteredDown
+                            : GlobalAction.ScrollCenteredUp,
+                        virtualKey,
+                        modifiers)
+                    && !context.UnconditionalPass();
+            default:
+                return false;
+        }
     }
 
     private ShortcutDecision StartNavigation(

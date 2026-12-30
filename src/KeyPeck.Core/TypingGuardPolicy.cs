@@ -99,6 +99,11 @@ public static class TypingGuardPolicy
     public static bool IsSnapshotFresh(bool foregroundMatches, bool versionMatches, long ageMs, long maxAgeMs = 1500) =>
         IsSnapshotUsable(foregroundMatches, layoutMatches: true, versionMatches, ageMs, maxAgeMs);
 
+    // Authorizing actions require a version-current snapshot regardless of age;
+    // the age-based fallback above is only for fail-safe pass-through callers.
+    public static bool IsSnapshotCurrent(bool foregroundMatches, bool layoutMatches, bool versionMatches) =>
+        foregroundMatches && layoutMatches && versionMatches;
+
     // Layout/IME switches in place (Alt+Shift/Win+Space) don't fire focus/foreground
     // WinEvents, so context/keymap reads also require the live HKLs to match.
     public static bool IsSnapshotUsable(

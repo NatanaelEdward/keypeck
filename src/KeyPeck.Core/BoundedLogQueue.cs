@@ -20,12 +20,15 @@ public sealed class BoundedLogQueue
 
     public int Count => _items.Count;
 
+    public int DroppedCount { get; private set; }
+
     public void Enqueue(string item)
     {
         ArgumentNullException.ThrowIfNull(item);
         if (_items.Count == _capacity)
         {
             _items.Dequeue();
+            DroppedCount++;
         }
 
         _items.Enqueue(item);

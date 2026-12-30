@@ -12,8 +12,10 @@ internal sealed class ActionExecutor
     private static readonly object UiActionLock = new();
     private static int _activeUiActions;
     private readonly object _scrollLock = new();
-    private readonly Queue<(bool Down, bool Center)> _scrollQueue = new();
+    private readonly Queue<ScrollRequest> _scrollQueue = new();
     private readonly AutoResetEvent _scrollSignal = new(false);
+    private long _scrollGeneration;
+    private long _actionGeneration;
     private Thread? _scrollThread;
     private bool _cursorParked;
     private IntPtr _parkedForeground;
@@ -21,24 +23,52 @@ internal sealed class ActionExecutor
     private NativeMethods.POINT _parkedCursor;
     private long _lastScrollTicks;
 
-    public Task ExecuteAsync(HintTarget target, bool isForeground, bool rightClick = false, bool singleClick = false) =>
-        Task.Factory.StartNew(
-            () => Execute(target, isForeground, rightClick, singleClick),
+    public void InvalidatePendingActions() => Interlocked.Increment(ref _actionGeneration);
+
+    public Task ExecuteAsync(
+        HintTarget target,
+        bool isForeground,
+        IntPtr expectedForeground,
+        bool rightClick = false,
+        bool singleClick = false,
+        CancellationToken cancellationToken = default)
+    {
+        var generation = Volatile.Read(ref _actionGeneration);
+        return Task.Factory.StartNew(
+            () => Execute(target, isForeground, expectedForeground, rightClick, singleClick, generation, cancellationToken),
             CancellationToken.None,
             TaskCreationOptions.LongRunning,
             TaskScheduler.Default);
+    }
 
-    public Task ClickAtAsync(int x, int y, bool rightClick) =>
-        Task.Factory.StartNew(
+    public Task ClickAtAsync(
+        int x,
+        int y,
+        bool rightClick,
+        IntPtr expectedRoot,
+        CancellationToken cancellationToken)
+    {
+        var expectedForeground = NativeMethods.GetForegroundWindow();
+        var generation = Volatile.Read(ref _actionGeneration);
+        return Task.Factory.StartNew(
             () =>
             {
                 try
                 {
-                    if (!WaitForModifiersReleased())
+                    if (!WaitForModifiersReleased(cancellationToken)
+                        || !ValidateDispatch(
+                            expectedForeground,
+                            expectedRoot,
+                            null,
+                            x,
+                            y,
+                            generation,
+                            cancellationToken,
+                            deadline: 0))
                     {
                         if (DebugLog.Enabled)
                         {
-                            DebugLog.Write("ClickAt aborted: modifier still held");
+                            DebugLog.Write("ClickAt aborted: stale or unsafe");
                         }
 
                         return;
@@ -53,20 +83,40 @@ internal sealed class ActionExecutor
                         NativeMethods.LeftClick(x, y);
                     }
                 }
-                catch
+                catch (Exception ex)
                 {
+                    DebugLog.WriteFailure("ClickAt", ex);
                 }
             },
             CancellationToken.None,
             TaskCreationOptions.LongRunning,
             TaskScheduler.Default);
+    }
 
-    // Queue scroll notches so cursor parking and its settle delay never block the UI or hook thread.
-    public void Scroll(bool down, bool center = false)
+    public Func<IntPtr, bool, bool>? ScrollAllowed { get; set; }
+
+    public void InvalidateScroll()
     {
         lock (_scrollLock)
         {
-            _scrollQueue.Enqueue((down, center));
+            _scrollGeneration++;
+            _scrollQueue.Clear();
+        }
+
+        _scrollSignal.Set();
+    }
+
+    // Queue scroll notches so cursor parking and its settle delay never block the UI or hook thread.
+    public void Scroll(bool down, bool center, IntPtr expectedForeground)
+    {
+        if (expectedForeground == IntPtr.Zero)
+        {
+            return;
+        }
+
+        lock (_scrollLock)
+        {
+            _scrollQueue.Enqueue(new ScrollRequest(down, center, expectedForeground, _scrollGeneration));
             if (_scrollThread == null)
             {
                 _scrollThread = new Thread(ScrollThreadMain)
@@ -85,7 +135,7 @@ internal sealed class ActionExecutor
     {
         while (true)
         {
-            (bool Down, bool Center)? request = null;
+            ScrollRequest? request = null;
             lock (_scrollLock)
             {
                 if (_scrollQueue.Count > 0)
@@ -96,7 +146,7 @@ internal sealed class ActionExecutor
 
             if (request.HasValue)
             {
-                ScrollCore(request.Value.Down, request.Value.Center);
+                ScrollCore(request.Value);
                 continue;
             }
 
@@ -118,10 +168,15 @@ internal sealed class ActionExecutor
         }
     }
 
-    private void ScrollCore(bool down, bool center)
+    private void ScrollCore(ScrollRequest request)
     {
         try
         {
+            if (!IsScrollStillAllowed(request))
+            {
+                return;
+            }
+
             var foreground = NativeMethods.GetForegroundWindow();
             if (foreground == IntPtr.Zero)
             {
@@ -143,7 +198,7 @@ internal sealed class ActionExecutor
             if (NativeMethods.GetWindowRect(foreground, out var rect))
             {
                 var inside = cursor.X >= rect.Left && cursor.X < rect.Right && cursor.Y >= rect.Top && cursor.Y < rect.Bottom;
-                if (center || !inside)
+                if (request.Center || !inside)
                 {
                     if (!_cursorParked)
                     {
@@ -159,6 +214,11 @@ internal sealed class ActionExecutor
                         _lastScrollTicks = Environment.TickCount64;
                         NativeMethods.SetCursorPos(parked.X, parked.Y);
                         Thread.Sleep(20);
+                        if (!IsScrollStillAllowed(request))
+                        {
+                            RestoreParkedCursor();
+                            return;
+                        }
                     }
                 }
             }
@@ -168,15 +228,46 @@ internal sealed class ActionExecutor
                 _lastScrollTicks = Environment.TickCount64;
             }
 
-            NativeMethods.MouseWheel(down ? -120 : 120);
+            if (!IsScrollStillAllowed(request))
+            {
+                RestoreParkedCursor();
+                return;
+            }
+
+            NativeMethods.MouseWheel(request.Down ? -120 : 120);
         }
-        catch
+        catch (Exception ex)
         {
+            DebugLog.WriteFailure("Scroll", ex);
         }
+    }
+
+    private bool IsScrollStillAllowed(ScrollRequest request)
+    {
+        if (request.Foreground == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        lock (_scrollLock)
+        {
+            if (request.Generation != _scrollGeneration)
+            {
+                return false;
+            }
+        }
+
+        return NativeMethods.GetForegroundWindow() == request.Foreground
+            && (ScrollAllowed?.Invoke(request.Foreground, request.Center) ?? false);
     }
 
     private void RestoreParkedCursor()
     {
+        if (!_cursorParked)
+        {
+            return;
+        }
+
         NativeMethods.GetCursorPos(out var current);
         if (current.X == _parkedCursor.X && current.Y == _parkedCursor.Y)
         {
@@ -186,6 +277,12 @@ internal sealed class ActionExecutor
         _cursorParked = false;
     }
 
+    private readonly record struct ScrollRequest(
+        bool Down,
+        bool Center,
+        IntPtr Foreground,
+        long Generation);
+
     public void Navigate(bool back)
     {
         try
@@ -194,40 +291,43 @@ internal sealed class ActionExecutor
                 (ushort)NativeMethods.VK_MENU,
                 (ushort)(back ? NativeMethods.VK_LEFT : NativeMethods.VK_RIGHT));
         }
-        catch
+        catch (Exception ex)
         {
+            DebugLog.WriteFailure("Navigate", ex);
         }
     }
 
-    public Task FocusFirstInputAsync()
+    public Task FocusFirstInputAsync(IntPtr expectedForeground, CancellationToken cancellationToken = default)
     {
-        var foreground = NativeMethods.GetForegroundWindow();
-        if (foreground == IntPtr.Zero)
+        if (expectedForeground == IntPtr.Zero)
         {
             return Task.CompletedTask;
         }
 
-        return TrackUiAction(() => FocusFirstInput(foreground));
+        var generation = Volatile.Read(ref _actionGeneration);
+        return TrackUiAction(() => FocusFirstInput(expectedForeground, generation, cancellationToken));
     }
 
-    private static void FocusFirstInput(IntPtr foreground)
+    private void FocusFirstInput(IntPtr foreground, long generation, CancellationToken cancellationToken)
     {
         var deadline = Environment.TickCount64 + UiActionTimeoutMs;
-        if (!WaitForModifiersReleased())
+        if (!WaitForModifiersReleased(cancellationToken))
         {
             if (DebugLog.Enabled)
             {
-                DebugLog.Write("FocusFirstInput aborted: modifier still held");
+                DebugLog.Write("FocusFirstInput aborted: modifier still held or cancelled");
             }
 
             return;
         }
 
-        if (NativeMethods.GetForegroundWindow() != foreground)
+        if (cancellationToken.IsCancellationRequested
+            || !IsActionCurrent(generation)
+            || NativeMethods.GetForegroundWindow() != foreground)
         {
             if (DebugLog.Enabled)
             {
-                DebugLog.Write("FocusFirstInput aborted: foreground changed");
+                DebugLog.Write("FocusFirstInput aborted: stale or foreground changed");
             }
 
             return;
@@ -265,7 +365,7 @@ internal sealed class ActionExecutor
             UiaClient.CacheSetElementMode(cache, AutomationElementMode.AutomationElementMode_Full);
 
             var candidates = new List<InputFocusCandidate>();
-            var clickPoints = new List<(int X, int Y)>();
+            var clickPoints = new List<(int X, int Y, PixelRect Bounds)>();
             var controlTypeOrder = 0;
             foreach (var controlTypeId in new[]
             {
@@ -320,10 +420,11 @@ internal sealed class ActionExecutor
                         }
 
                         candidates.Add(new InputFocusCandidate(order, bounds.Y, bounds.X, bounds.Width, bounds.Height));
-                        clickPoints.Add((clickPoint.Value.X, clickPoint.Value.Y));
+                        clickPoints.Add((clickPoint.Value.X, clickPoint.Value.Y, bounds));
                     }
-                    catch
+                    catch (Exception ex)
                     {
+                        DebugLog.WriteFailure("FocusFirstInput.candidate", ex);
                     }
                     finally
                     {
@@ -348,33 +449,20 @@ internal sealed class ActionExecutor
                 return;
             }
 
-            var (clickX, clickY) = clickPoints[chosen];
-            if (Environment.TickCount64 > deadline)
+            var (clickX, clickY, clickBounds) = clickPoints[chosen];
+            if (!ValidateDispatch(
+                foreground,
+                foreground,
+                clickBounds,
+                clickX,
+                clickY,
+                generation,
+                cancellationToken,
+                deadline))
             {
                 if (DebugLog.Enabled)
                 {
-                    DebugLog.Write("FocusFirstInput aborted: UI timeout");
-                }
-
-                return;
-            }
-
-            if (NativeMethods.GetForegroundWindow() != foreground)
-            {
-                if (DebugLog.Enabled)
-                {
-                    DebugLog.Write("FocusFirstInput aborted: foreground changed");
-                }
-
-                return;
-            }
-
-            var hit = NativeMethods.WindowFromPoint(new NativeMethods.POINT { X = clickX, Y = clickY });
-            if (hit == IntPtr.Zero || NativeMethods.GetAncestor(hit, NativeMethods.GA_ROOT) != foreground)
-            {
-                if (DebugLog.Enabled)
-                {
-                    DebugLog.Write($"FocusFirstInput aborted: target no longer under point hit={hit}");
+                    DebugLog.Write("FocusFirstInput aborted: stale, unsafe or target no longer under point");
                 }
 
                 return;
@@ -382,8 +470,9 @@ internal sealed class ActionExecutor
 
             NativeMethods.LeftClick(clickX, clickY);
         }
-        catch
+        catch (Exception ex)
         {
+            DebugLog.WriteFailure("FocusFirstInput", ex);
         }
         finally
         {
@@ -446,7 +535,14 @@ internal sealed class ActionExecutor
         }
     }
 
-    private static void Execute(HintTarget target, bool isForeground, bool rightClick, bool singleClick)
+    private void Execute(
+        HintTarget target,
+        bool isForeground,
+        IntPtr expectedForeground,
+        bool rightClick,
+        bool singleClick,
+        long generation,
+        CancellationToken cancellationToken)
     {
         try
         {
@@ -455,21 +551,20 @@ internal sealed class ActionExecutor
                 DebugLog.Write($"Execute type={target.ControlTypeName} fg={isForeground} right={rightClick} single={singleClick} window=0x{target.WindowHandle.ToInt64():X} point={target.ClickX},{target.ClickY}");
             }
 
-            if (!WaitForModifiersReleased())
+            if (!WaitForModifiersReleased(cancellationToken)
+                || !ValidateDispatch(
+                    expectedForeground,
+                    target.WindowHandle,
+                    target.Bounds,
+                    target.ClickX,
+                    target.ClickY,
+                    generation,
+                    cancellationToken,
+                    deadline: 0))
             {
                 if (DebugLog.Enabled)
                 {
-                    DebugLog.Write("Execute aborted: modifier still held");
-                }
-
-                return;
-            }
-
-            if (!target.Bounds.Contains(target.ClickX, target.ClickY))
-            {
-                if (DebugLog.Enabled)
-                {
-                    DebugLog.Write("Execute aborted: point outside cached bounds");
+                    DebugLog.Write("Execute aborted: stale or unsafe");
                 }
 
                 return;
@@ -477,12 +572,6 @@ internal sealed class ActionExecutor
 
             if (target.ControlTypeName == "DesktopIcon")
             {
-                var desktopHit = NativeMethods.WindowFromPoint(new NativeMethods.POINT { X = target.ClickX, Y = target.ClickY });
-                if (desktopHit == IntPtr.Zero || NativeMethods.GetAncestor(desktopHit, NativeMethods.GA_ROOT) != target.WindowHandle)
-                {
-                    return;
-                }
-
                 if (rightClick)
                 {
                     NativeMethods.RightClick(target.ClickX, target.ClickY);
@@ -494,17 +583,6 @@ internal sealed class ActionExecutor
                 else
                 {
                     NativeMethods.DoubleClick(target.ClickX, target.ClickY);
-                }
-
-                return;
-            }
-
-            var hit = NativeMethods.WindowFromPoint(new NativeMethods.POINT { X = target.ClickX, Y = target.ClickY });
-            if (hit == IntPtr.Zero || NativeMethods.GetAncestor(hit, NativeMethods.GA_ROOT) != target.WindowHandle)
-            {
-                if (DebugLog.Enabled)
-                {
-                    DebugLog.Write($"Execute target no longer under point hit={hit}");
                 }
 
                 return;
@@ -550,24 +628,76 @@ internal sealed class ActionExecutor
                 return;
             }
 
-            if (TryPatternAction(target) != PatternActionOutcome.Click)
+            var outcome = TryPatternAction(target, expectedForeground, generation, cancellationToken);
+            if (outcome != PatternActionOutcome.Click)
             {
+                return;
+            }
+
+            if (!ValidateDispatch(
+                expectedForeground,
+                target.WindowHandle,
+                target.Bounds,
+                target.ClickX,
+                target.ClickY,
+                generation,
+                cancellationToken,
+                deadline: 0))
+            {
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write("Execute physical fallback aborted: stale or unsafe");
+                }
+
                 return;
             }
 
             NativeMethods.LeftClick(target.ClickX, target.ClickY);
         }
-        catch
+        catch (Exception ex)
         {
+            DebugLog.WriteFailure("Execute", ex);
         }
     }
 
-    private static bool WaitForModifiersReleased()
+    private bool IsActionCurrent(long generation) =>
+        Volatile.Read(ref _actionGeneration) == generation;
+
+    private bool ValidateDispatch(
+        IntPtr expectedForeground,
+        IntPtr expectedRoot,
+        PixelRect? bounds,
+        int x,
+        int y,
+        long generation,
+        CancellationToken cancellationToken,
+        long deadline)
+    {
+        var expired = deadline > 0 && Environment.TickCount64 > deadline;
+        var foregroundMatches = expectedForeground != IntPtr.Zero
+            && NativeMethods.GetForegroundWindow() == expectedForeground;
+        var expectedRootPresent = expectedRoot != IntPtr.Zero;
+        var pointInBounds = bounds == null || bounds.Value.Contains(x, y);
+        var rootMatches = expectedRootPresent
+            && pointInBounds
+            && NativeMethods.RootWindowFromPoint(x, y) == expectedRoot;
+        return TargetPolicy.CanDispatchClick(
+            cancellationToken.IsCancellationRequested,
+            expired,
+            IsActionCurrent(generation),
+            IsAnyModifierDown(),
+            foregroundMatches,
+            pointInBounds,
+            expectedRootPresent,
+            rootMatches);
+    }
+
+    private static bool WaitForModifiersReleased(CancellationToken cancellationToken)
     {
         var deadline = Environment.TickCount64 + ModifierReleaseTimeoutMs;
         while (IsAnyModifierDown())
         {
-            if (Environment.TickCount64 >= deadline)
+            if (cancellationToken.IsCancellationRequested || Environment.TickCount64 >= deadline)
             {
                 return false;
             }
@@ -575,7 +705,7 @@ internal sealed class ActionExecutor
             Thread.Sleep(5);
         }
 
-        return true;
+        return !cancellationToken.IsCancellationRequested;
     }
 
     private static bool IsAnyModifierDown() =>
@@ -599,16 +729,47 @@ internal sealed class ActionExecutor
         return className is "CabinetWClass" or "ExploreWClass";
     }
 
-    private static PatternActionOutcome TryPatternAction(HintTarget target)
+    private PatternActionOutcome TryPatternAction(
+        HintTarget target,
+        IntPtr expectedForeground,
+        long generation,
+        CancellationToken cancellationToken)
     {
         var outcome = PatternActionOutcome.Aborted;
         var deadline = Environment.TickCount64 + UiActionTimeoutMs;
-        var work = StartUiAction(() => outcome = TryPatternActionCore(target, deadline));
-        if (work == null || !work.Wait(UiActionTimeoutMs))
+        var work = StartUiAction(() => outcome = TryPatternActionCore(
+            target,
+            expectedForeground,
+            generation,
+            cancellationToken,
+            deadline));
+        if (work == null)
         {
             if (DebugLog.Enabled)
             {
-                DebugLog.Write("Pattern action aborted: UI timeout or task cap");
+                DebugLog.Write("Pattern action aborted: task cap");
+            }
+
+            return PatternActionOutcome.Aborted;
+        }
+
+        try
+        {
+            if (!work.Wait(UiActionTimeoutMs, cancellationToken))
+            {
+                if (DebugLog.Enabled)
+                {
+                    DebugLog.Write("Pattern action aborted: UI timeout");
+                }
+
+                return PatternActionOutcome.Aborted;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (DebugLog.Enabled)
+            {
+                DebugLog.Write("Pattern action aborted: cancelled");
             }
 
             return PatternActionOutcome.Aborted;
@@ -617,12 +778,38 @@ internal sealed class ActionExecutor
         return outcome;
     }
 
-    private static PatternActionOutcome TryPatternActionCore(HintTarget target, long deadline)
+    private bool IsPatternCallStillValid(
+        IntPtr expectedForeground,
+        long generation,
+        CancellationToken cancellationToken,
+        long deadline) =>
+        !cancellationToken.IsCancellationRequested
+        && IsActionCurrent(generation)
+        && Environment.TickCount64 <= deadline
+        && !IsAnyModifierDown()
+        && NativeMethods.GetForegroundWindow() == expectedForeground;
+
+    private PatternActionOutcome TryPatternActionCore(
+        HintTarget target,
+        IntPtr expectedForeground,
+        long generation,
+        CancellationToken cancellationToken,
+        long deadline)
     {
+        if (!IsPatternCallStillValid(expectedForeground, generation, cancellationToken, deadline))
+        {
+            return PatternActionOutcome.Aborted;
+        }
+
         using var uia = UiaClient.TryCreate();
         if (uia == null)
         {
-            return PatternActionOutcome.Click;
+            if (DebugLog.Enabled)
+            {
+                DebugLog.Write("Pattern action aborted: UIA unavailable");
+            }
+
+            return PatternActionOutcome.Aborted;
         }
 
         IntPtr element = IntPtr.Zero;
@@ -631,7 +818,7 @@ internal sealed class ActionExecutor
             element = uia.ElementFromPoint(target.ClickX, target.ClickY);
             if (element == IntPtr.Zero || UiaClient.GetCurrentIsEnabled(element) == 0)
             {
-                return PatternActionOutcome.Click;
+                return PatternActionOutcome.Aborted;
             }
 
             PixelRect bounds;
@@ -644,30 +831,22 @@ internal sealed class ActionExecutor
                 controlTypeName = UiaScanner.ControlTypeName(UiaClient.GetCurrentControlType(element));
                 name = UiaClient.GetCurrentName(element);
             }
-            catch
+            catch (Exception ex)
             {
-                if (DebugLog.Enabled)
-                {
-                    DebugLog.Write("Pattern action aborted: target validation failed");
-                }
-
+                DebugLog.WriteFailure("PatternAction.validate", ex);
                 return PatternActionOutcome.Aborted;
             }
 
             if (controlTypeName != target.ControlTypeName
                 || !string.Equals(name, target.Name ?? string.Empty, StringComparison.Ordinal)
-                || bounds != target.Bounds)
+                || bounds != target.Bounds
+                || !bounds.Contains(target.ClickX, target.ClickY))
             {
                 if (DebugLog.Enabled)
                 {
-                    DebugLog.Write($"Pattern action aborted: target changed type={target.ControlTypeName} name={target.Name}");
+                    DebugLog.Write("Pattern action aborted: target changed");
                 }
 
-                return PatternActionOutcome.Aborted;
-            }
-
-            if (Environment.TickCount64 > deadline)
-            {
                 return PatternActionOutcome.Aborted;
             }
 
@@ -676,12 +855,12 @@ internal sealed class ActionExecutor
             {
                 try
                 {
-                    if (Environment.TickCount64 > deadline)
+                    if (!IsPatternCallStillValid(expectedForeground, generation, cancellationToken, deadline))
                     {
                         return PatternActionOutcome.Aborted;
                     }
 
-                    return UiaClient.Invoke(pattern) ? PatternActionOutcome.Handled : PatternActionOutcome.Click;
+                    return UiaClient.Invoke(pattern) ? PatternActionOutcome.Handled : PatternActionOutcome.Aborted;
                 }
                 finally
                 {
@@ -694,12 +873,12 @@ internal sealed class ActionExecutor
             {
                 try
                 {
-                    if (Environment.TickCount64 > deadline)
+                    if (!IsPatternCallStillValid(expectedForeground, generation, cancellationToken, deadline))
                     {
                         return PatternActionOutcome.Aborted;
                     }
 
-                    return UiaClient.Toggle(pattern) ? PatternActionOutcome.Handled : PatternActionOutcome.Click;
+                    return UiaClient.Toggle(pattern) ? PatternActionOutcome.Handled : PatternActionOutcome.Aborted;
                 }
                 finally
                 {
@@ -712,12 +891,12 @@ internal sealed class ActionExecutor
             {
                 try
                 {
-                    if (Environment.TickCount64 > deadline)
+                    if (!IsPatternCallStillValid(expectedForeground, generation, cancellationToken, deadline))
                     {
                         return PatternActionOutcome.Aborted;
                     }
 
-                    return UiaClient.Select(pattern) ? PatternActionOutcome.Handled : PatternActionOutcome.Click;
+                    return UiaClient.Select(pattern) ? PatternActionOutcome.Handled : PatternActionOutcome.Aborted;
                 }
                 finally
                 {
@@ -731,19 +910,19 @@ internal sealed class ActionExecutor
                 try
                 {
                     var state = UiaClient.GetExpandCollapseState(pattern);
-                    if (Environment.TickCount64 > deadline)
+                    if (!IsPatternCallStillValid(expectedForeground, generation, cancellationToken, deadline))
                     {
                         return PatternActionOutcome.Aborted;
                     }
 
                     if (state == ExpandCollapseState.ExpandCollapseState_Collapsed)
                     {
-                        return UiaClient.Expand(pattern) ? PatternActionOutcome.Handled : PatternActionOutcome.Click;
+                        return UiaClient.Expand(pattern) ? PatternActionOutcome.Handled : PatternActionOutcome.Aborted;
                     }
 
                     if (state == ExpandCollapseState.ExpandCollapseState_Expanded)
                     {
-                        return UiaClient.Collapse(pattern) ? PatternActionOutcome.Handled : PatternActionOutcome.Click;
+                        return UiaClient.Collapse(pattern) ? PatternActionOutcome.Handled : PatternActionOutcome.Aborted;
                     }
                 }
                 finally
@@ -754,9 +933,10 @@ internal sealed class ActionExecutor
 
             return PatternActionOutcome.Click;
         }
-        catch
+        catch (Exception ex)
         {
-            return PatternActionOutcome.Click;
+            DebugLog.WriteFailure("PatternAction", ex);
+            return PatternActionOutcome.Aborted;
         }
         finally
         {

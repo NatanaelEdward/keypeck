@@ -25,4 +25,22 @@ public static class TargetPolicy
     // Foreground first, regular windows next, taskbars last.
     public static int WindowSortPriority(bool isForeground, string? windowClass) =>
         isForeground ? 0 : IsTaskbarWindowClass(windowClass) ? 2 : 1;
+
+    public static bool CanDispatchClick(
+        bool cancellationRequested,
+        bool expired,
+        bool actionCurrent,
+        bool modifiersDown,
+        bool foregroundMatches,
+        bool pointInBounds,
+        bool expectedRootPresent,
+        bool rootMatches) =>
+        !cancellationRequested
+        && !expired
+        && actionCurrent
+        && !modifiersDown
+        && foregroundMatches
+        && pointInBounds
+        && expectedRootPresent
+        && rootMatches;
 }
